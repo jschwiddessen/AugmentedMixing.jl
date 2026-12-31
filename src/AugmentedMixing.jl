@@ -13,7 +13,7 @@ object to work with extended precision.
 - [`SdpData`](@ref) - struct to specify the SDP to be solved
 - [`WarmStart`](@ref) - struct returned by [`augmented_mixing`](@ref); can be used for doing a warm start
 
-We refer to the preprint https://arxiv.org/abs/2507.20386 for implementation details and in-depth explanations of all parameters.
+We refer to the paper <https://doi.org/10.1080/10556788.2026.2683647> for implementation details and in-depth explanations of all parameters.
 """
 module AugmentedMixing
 
@@ -463,7 +463,7 @@ Solve the SDP provided in `sdp` using the Augmented Mixing Method.
 - `ws::WarmStart{T}`: struct to allow warm start from last iterate
 
 # Notes
-We refer to the preprint https://arxiv.org/abs/2507.20386 for implementation details and further explanations of all optional keyword arguments.
+We refer to the paper <https://doi.org/10.1080/10556788.2026.2683647> for implementation details and further explanations of all optional keyword arguments.
 """
 function augmented_mixing(
     original_sdp::SdpData{T,M,M2};
