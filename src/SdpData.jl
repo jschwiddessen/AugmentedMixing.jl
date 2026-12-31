@@ -111,7 +111,6 @@ struct SdpData{
             else # dense matrices
                 my_A::M = zeros(T, m, ns[i] * ns[i])
                 for j in 1:m
-                    # my_A[j, :] .= vec(A[j])
                     my_A[j, :] .= reshape(view(A[j], :, :), :)
                 end
                 push!(As_vec, my_A)
@@ -223,7 +222,6 @@ function scale_sdp(
 }
     tstart::Float64 = time()
 
-    #A s::Vector{Vector{M}} = deepcopy(sdp.As)
     As::Vector{Vector{M}} = map(x -> copy.(x), sdp.As)
 
     b::Vector{T} = deepcopy(sdp.b)
@@ -241,11 +239,7 @@ function scale_sdp(
     if use_scaling
         # scale each constraint separately
         for i in eachindex(b)
-
-            # number_of_cols = sum(count(x->nnz(x)>0, eachcol(A[i])) for A in As) 
-
-            #scale_constraints[i] = maximum(norm(A[i]) for A in As)
-            scale_constraints[i] = norm([norm(A[i]) for A in As]) #* sqrt(number_of_cols)
+            scale_constraints[i] = norm([norm(A[i]) for A in As])
             if iszero(scale_constraints[i])
                 scale_constraints[i] = one(T)
             end
@@ -260,11 +254,8 @@ function scale_sdp(
         end
     end
 
-    scale_A::T = use_scaling ? maximum(norm(Ai) for A in As for Ai in A) : one(T) # TODO parallelize?
-    #scale_A::T = use_scaling ? norm([norm(Ai) for A in As for Ai in A]) : one(T) # TODO parallelize?
+    scale_A::T = use_scaling ? maximum(norm(Ai) for A in As for Ai in A) : one(T)
     scale_b::T = use_scaling ? norm(b) : one(T)
-    # scale_b::T = use_scaling ? scale_A : one(T)
-    #scale_C::T = use_scaling ? maximum(norm(C) for C in Cs) : one(T)
     scale_C::T = use_scaling ? norm([norm(C) for C in Cs]) : one(T)
     if iszero(scale_A)
         scale_A = one(T)

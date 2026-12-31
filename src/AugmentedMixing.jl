@@ -171,7 +171,6 @@ struct Data{
             # compute/find "my_indices" for this column
             for (j, Ai) in pairs(A)
                 if issparse(Ai)
-                    # if any(!iszero, view(Ai, :, i))
                     if nnz(view(Ai, :, i)) > 0
                         push!(myInd, j)
                     end
@@ -380,10 +379,6 @@ function update_column!(
         ),
     )
 
-    # check result
-    if !Optim.converged(res)
-        #@printf "The inner solver did not converge!\n"
-    end
     @assert Optim.f_calls(res) == Optim.g_calls(res) # our implementation relies on this
     evals = Optim.g_calls(res)
     data.tmp_vis[b] .= res.minimizer
@@ -830,14 +825,10 @@ function compute_errors(
     dual_obj::T = dot(b, point.y)
     gap::T = abs(primal_obj - dual_obj) / (one(T) + abs(primal_obj) + abs(dual_obj))
 
-    #mul!(tmp_m, A, vec(point.X))
-    # TODO make this better
-
     tmp_m .= 0
     for b in eachindex(As_vec, point.Xs)
         mul!(tmp_m, As_vec[b], reshape(view(point.Xs[b], :, :), :), one(T), one(T))
     end
-    # mul!(tmp_m, A, reshape(view(point.X, :, :), :))
 
     tmp_m .*= -one(T)
     tmp_m .+= b
@@ -849,7 +840,6 @@ function compute_errors(
     for b in eachindex(Atys, As_vec)
         mul!(Atys[b], transpose(As_vec[b]), point.y)
     end
-    #Z_not_psd .= Symmetric(C .- reshape(Aty, n, n))
     for b in eachindex(Z_not_psds, Cs, ns)
         Z_not_psds[b] .= Cs[b]
         n = ns[b]
@@ -887,7 +877,6 @@ function compute_errors(
             end
 
             #Z .= F.vectors * Diagonal(max.(F.values, zero(T))) * F.vectors'
-            #fill!(tmp_n_n, zero(T))
             for i in 1:n, j in 1:n
                 tmp_n_ns[b][i, j] = sqrt(max(zero(T), eigenvalues[j])) * eigenvectors[i, j]
             end
@@ -907,7 +896,6 @@ function compute_errors(
             end
 
             mul!(Z_diffs[b], tmp_n_ns[b], transpose(tmp_n_ns[b]))
-            #@assert issymmetric(Z_diffs[b])
         end
 
         dinf = maximum(norm.(Z_diffs, Inf)) / (one(T) + maximum(norm.(Cs, Inf)))
