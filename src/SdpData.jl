@@ -309,68 +309,18 @@ function print_coefficient_ranges(
     @printf "C range: [%.0e, %.0e]\n" min_val max_val
 end
 
-function coefficient_range(As::Vector{Vector{Matrix{T}}}) where {T<:Real}
-    min_val, max_val = typemax(T), zero(T)
-    for A in As
-        for Ai in A
-            for x in Ai
-                ax = abs(x)
-                if ax > zero(T)
-                    min_val = min(min_val, ax)
-                    max_val = max(max_val, ax)
-                end
-            end
-        end
-    end
-    return min(min_val, max_val), max_val
+function coefficient_range(As::Vector{<:Vector{<:AbstractMatrix}})
+    return coefficient_range(reduce(vcat, As))
 end
 
-function coefficient_range(As::Vector{Vector{SparseMatrixCSC{T,Int64}}}) where {T<:Real}
-    min_val, max_val = typemax(T), zero(T)
-    for A in As
-        for Ai in A
-            for x in nonzeros(Ai)
-                ax = abs(x)
-                if ax > zero(T)
-                    min_val = min(min_val, ax)
-                    max_val = max(max_val, ax)
-                end
-            end
-        end
-    end
-    return min(min_val, max_val), max_val
+function coefficient_range(b::Vector{<:Real})
+    return coefficient_range([b])
 end
 
-function coefficient_range(b::Vector{T}) where {T<:Real}
+function coefficient_range(arrays::Vector{<:AbstractArray{T}}) where {T<:Real}
     min_val, max_val = typemax(T), zero(T)
-    for x in b
-        ax = abs(x)
-        if ax > zero(T)
-            min_val = min(min_val, ax)
-            max_val = max(max_val, ax)
-        end
-    end
-    return min(min_val, max_val), max_val
-end
-
-function coefficient_range(Cs::Vector{Matrix{T}}) where {T<:Real}
-    min_val, max_val = typemax(T), zero(T)
-    for C in Cs
-        for x in C
-            ax = abs(x)
-            if ax > zero(T)
-                min_val = min(min_val, ax)
-                max_val = max(max_val, ax)
-            end
-        end
-    end
-    return min(min_val, max_val), max_val
-end
-
-function coefficient_range(Cs::Vector{SparseMatrixCSC{T,Int64}}) where {T<:Real}
-    min_val, max_val = typemax(T), zero(T)
-    for C in Cs
-        for x in nonzeros(C)
+    for A in arrays
+        for x in (issparse(A) ? nonzeros(A) : A)
             ax = abs(x)
             if ax > zero(T)
                 min_val = min(min_val, ax)
