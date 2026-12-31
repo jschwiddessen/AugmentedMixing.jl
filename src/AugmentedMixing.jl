@@ -13,7 +13,7 @@ object to work with extended precision.
 - [`SdpData`](@ref) - struct to specify the SDP to be solved
 - [`WarmStart`](@ref) - struct returned by [`augmented_mixing`](@ref); can be used for doing a warm start
 
-We refer to the preprint https://arxiv.org/abs/2507.20386 for implementation details and in-depth explanations of all parameters.
+We refer to the paper <https://doi.org/10.1080/10556788.2026.2683647> for implementation details and in-depth explanations of all parameters.
 """
 module AugmentedMixing
 
@@ -21,7 +21,7 @@ using LinearAlgebra, Optim, Printf, SparseArrays
 using Random: shuffle!
 import GenericLinearAlgebra # provides eigen() for extended precision types, e.g., Double64 and BigFloat
 
-export augmented_mixing, WarmStart
+export augmented_mixing, SdpData, WarmStart
 
 """
     struct WarmStart{T<:AbstractFloat}
@@ -128,20 +128,20 @@ struct Data{
     M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}}, # for constraints
     M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}}, # for cost matrices
 }
-    Bi_tildes::Vector{Vector{M}} # matrices Bi_tildes[b][i] where b is a block and i in [ns[b]]; each matrix Bi_tildes[b][i] is an (m x ns[i])-matrix
-    Aj_iis::Vector{Vector{Vector{T}}} # vectors Aj_iis[b][i] where b is a block and i in [ns[b]] vector of vectors; each vector has length m and contains all entries Aj_ii
+    Bi_tildes::Vector{Vector{M}} # matrices Bi_tildes[b][i] where b is a block and i in [ns[b]]; each matrix Bi_tildes[b][i] is a (length(my_indicess[b][i]) x ns[b])-matrix
+    Aj_iis::Vector{Vector{Vector{T}}} # vectors Aj_iis[b][i] where b is a block and i in [ns[b]]; each vector has length m and contains all entries Aj_ii
     AX_new::Vector{T} # to store the new value of A(X) during column updates; length m
     vi_diffs::Vector{Vector{T}} # vi_new - vi_old; vi_diffs[b] for block b
     V_T_vi_diffs::Vector{Vector{T}} # to store V^T * vi_diff; V_T_vi_diffs[b] for block b
     C_i_tildes::Vector{Vector{Vector{T}}} # vectors C_i_tildes[b][i] where b is a block and i in [ns[b]]; each vector has length ns[b] and contains column i of Cs[b] with a zero at position i
     b_minus_AX::Vector{T} # to store b - A(X) during column updates; length m
-    minus_Bis::Vector{Vector{M}} # matrices -Bis[b][i] where b is a block and i in [ns[b]]; each matrix -Bis[b][i] is an (m x ns[i])-matrix
+    minus_Bis::Vector{Vector{M}} # matrices minus_Bis[b][i] where b is a block and i in [ns[b]]; each matrix minus_Bis[b][i] is an (ns[b] x length(my_indicess[b][i]))-matrix
     y_plus_mu_b_minus_AX::Vector{T} # to store y + mu * (b - A(X)) during column updates; length m
     tmp_ns::Vector{Vector{T}} # vectors tmp_ns[b] where b is a block; each vector has length ns[b]
     vi_olds::Vector{Vector{T}} # vectors vi_olds[b] where b is a block; to store the previous column vi before updating
     tmp_vis::Vector{Vector{T}} # vectors tmp_vis[b] where b is a block; used during column updates
     my_indicess::Vector{Vector{Vector{Int}}} # vectors my_indicess[b][i] where b is a block and i in [ns[b]]; each vector contains all indices in which i (of block b) is involved
-    tmp_my_indicess::Vector{Vector{Vector{T}}} # vectors tmp_my_indicess[b][i] where b is a block and i in [ns[b]]; each vector tmp_my_indicess[b][i] has length my_indicess[b][i]
+    tmp_my_indicess::Vector{Vector{Vector{T}}} # vectors tmp_my_indicess[b][i] where b is a block and i in [ns[b]]; each vector tmp_my_indicess[b][i] has the same length as my_indicess[b][i]
     ineq_starts::Vector{Vector{Int64}} # vectors ineq_starts[b][i] where b is a block and i in [ns[b]]; each ineq_starts[b][i] contains the first index stored in my_indicess[b][i] that corresponds to an inequality
 
     function Data{T,M,M2}(
@@ -171,7 +171,6 @@ struct Data{
             # compute/find "my_indices" for this column
             for (j, Ai) in pairs(A)
                 if issparse(Ai)
-                    # if any(!iszero, view(Ai, :, i))
                     if nnz(view(Ai, :, i)) > 0
                         push!(myInd, j)
                     end
@@ -262,7 +261,7 @@ end
 end
 
 # function and gradient evaluation
-# The funtion returns the function value and stores the gradient in "grad"
+# The function returns the function value and stores the gradient in "grad"
 function f_and_g!(
     grad::Vector{T},
     vi::Vector{T},
@@ -365,25 +364,21 @@ function update_column!(
         data.tmp_vis[b], # starting point
         LBFGS(), # algorithm
         Optim.Options(;
-            x_abstol=zero(T), # Absolute tolerance in changes of the input vector x, in infinity norm. Defaults to 0.0.
-            x_reltol=zero(T), # Relative tolerance in changes of the input vector x, in infinity norm. Defaults to 0.0.
-            f_abstol=zero(T), # Absolute tolerance in changes of the objective value. Defaults to 0.0.
-            f_reltol=zero(T), # Relative tolerance in changes of the objective value. Defaults to 0.0.
-            g_abstol=g_tol, # Absolute tolerance in the gradient, in infinity norm. Defaults to 1e-8. For gradient free methods, this will control the main convergence tolerance, which is solver specific.
-            f_calls_limit=max_evals, # A soft upper limit on the number of objective calls. Defaults to 0 (unlimited).
-            g_calls_limit=0, # A soft upper limit on the number of gradient calls. Defaults to 0 (unlimited).
-            h_calls_limit=0, # A soft upper limit on the number of Hessian calls. Defaults to 0 (unlimited).
-            allow_f_increases=true, # Allow steps that increase the objective value. Defaults to true. Note that, when this setting is true, the last iterate will be returned as the minimizer even if the objective increased.
-            successive_f_tol=1, # Determines the number of times the objective is allowed to increase across iterations. Defaults to 1.
-            iterations=max_evals, # How many iterations will run before the algorithm gives up? Defaults to 1_000.
-            time_limit=NaN, # A soft upper limit on the total run time. Defaults to NaN (unlimited).
+            x_abstol=zero(T),
+            x_reltol=zero(T),
+            f_abstol=zero(T),
+            f_reltol=zero(T),
+            g_abstol=g_tol,
+            f_calls_limit=max_evals,
+            g_calls_limit=0,
+            h_calls_limit=0,
+            allow_f_increases=true,
+            successive_f_tol=1,
+            iterations=max_evals,
+            time_limit=NaN,
         ),
     )
 
-    # check result
-    if !Optim.converged(res)
-        #@printf "The inner solver did not converge!\n"
-    end
     @assert Optim.f_calls(res) == Optim.g_calls(res) # our implementation relies on this
     evals = Optim.g_calls(res)
     data.tmp_vis[b] .= res.minimizer
@@ -422,7 +417,7 @@ end
     Xs, y, Zs, status, ws = augmented_mixing(sdp::SdpData{T,M,M2};
                      tol::T = T(1e-12),
                      mu_start::T = T(sqrt(maximum(sdp.ns))),
-                     time_limit::Float64 = typemax(Float64),
+                     time_limit::Real = Inf,
                      max_iters::Int = typemax(Int),
                      iters_Z::Int = 50,
                      scaling::Bool = true,
@@ -468,13 +463,13 @@ Solve the SDP provided in `sdp` using the Augmented Mixing Method.
 - `ws::WarmStart{T}`: struct to allow warm start from last iterate
 
 # Notes
-We refer to the preprint https://arxiv.org/abs/2507.20386 for implementation details and further explanations of all optional keyword arguments.
+We refer to the paper <https://doi.org/10.1080/10556788.2026.2683647> for implementation details and further explanations of all optional keyword arguments.
 """
 function augmented_mixing(
     original_sdp::SdpData{T,M,M2};
     tol::T=T(1e-12),
     mu_start::T=T(sqrt(maximum(original_sdp.ns))),
-    time_limit::Float64=typemax(Float64),
+    time_limit::Real=Inf,
     max_iters::Int64=typemax(Int64),
     iters_Z::Int64=50,
     scaling::Bool=true,
@@ -510,7 +505,7 @@ function augmented_mixing(
     @printf "coefficient ranges of original SDP:\n"
     print_coefficient_ranges(original_sdp)
 
-    sdp::SdpData{T,M,M2}, scale_constraints::Vector{T}, scale_A::T, scale_b::T, scale_C::T, time_scaling::Float64 = scale_sdp(
+    sdp::SdpData{T,M,M2}, scale_constraints::Vector{T}, scale_A::T, scale_b::T, scale_C::T = scale_sdp(
         original_sdp, scaling
     ) # we work with this SDP internally
     if scaling
@@ -519,7 +514,6 @@ function augmented_mixing(
     end
 
     (;
-        As::Vector{Vector{M}},
         As_vec::Vector{M},
         b::Vector{T},
         Cs::Vector{M2},
@@ -580,7 +574,7 @@ function augmented_mixing(
     last_iter_evals::Vector{Int64} = zeros(Int64, 10)
     last_max_evals::Vector{Int64} = zeros(Int64, length(last_iter_evals))
 
-    printStart()
+    print_header()
     primal_obj, dual_obj, gap, pinf, dinf, compl, compl_not_psd_abs = compute_errors(
         sdp,
         point,
@@ -596,7 +590,7 @@ function augmented_mixing(
     )
     primal_obj *= scale_b * scale_C / scale_A
     dual_obj *= scale_b * scale_C / scale_A
-    printUpdate(
+    print_update(
         iter,
         time() - tstart,
         primal_obj,
@@ -626,7 +620,7 @@ function augmented_mixing(
         @assert all(all.(isfinite, point.Xs))
         @assert all(all.(isfinite, point.Vs))
 
-        AX_old .= point.AX # needed for computing d_res
+        AX_old .= point.AX # needed for computing d_rat
 
         iter_evals::Int64 = 0
         max_iter_evals::Int64 = 0
@@ -693,7 +687,7 @@ function augmented_mixing(
         end
 
         if iter % (15 * length(last_iter_evals)) == 0
-            printStart()
+            print_header()
         end
 
         p_rat .= b .- point.AX
@@ -711,7 +705,7 @@ function augmented_mixing(
 
         primal_obj *= scale_b * scale_C / scale_A
         dual_obj *= scale_b * scale_C / scale_A
-        printUpdate(
+        print_update(
             iter,
             time() - tstart,
             primal_obj,
@@ -786,8 +780,6 @@ function augmented_mixing(
         Z .*= scale_C
     end
 
-    print_dashed_line()
-
     warm_start::WarmStart{T} = WarmStart(point.mu, point.Vs, point.y)
 
     return point.Xs, tmp_m, Zs, status_code, warm_start
@@ -817,7 +809,6 @@ function compute_errors(
     @assert all(issymmetric, point.Xs)
 
     (;
-        As::Vector{Vector{M}},
         As_vec::Vector{M},
         Cs::Vector{M2},
         b::Vector{T},
@@ -830,17 +821,7 @@ function compute_errors(
     dual_obj::T = dot(b, point.y)
     gap::T = abs(primal_obj - dual_obj) / (one(T) + abs(primal_obj) + abs(dual_obj))
 
-    #mul!(tmp_m, A, vec(point.X))
-    # TODO make this better
-
-    tmp_m .= 0
-    for b in eachindex(As_vec, point.Xs)
-        mul!(tmp_m, As_vec[b], reshape(view(point.Xs[b], :, :), :), one(T), one(T))
-    end
-    # mul!(tmp_m, A, reshape(view(point.X, :, :), :))
-
-    tmp_m .*= -one(T)
-    tmp_m .+= b
+    tmp_m .= b .- point.AX
     for ineq in index_ineq_start:m
         tmp_m[ineq] = max(zero(T), tmp_m[ineq])
     end
@@ -849,7 +830,6 @@ function compute_errors(
     for b in eachindex(Atys, As_vec)
         mul!(Atys[b], transpose(As_vec[b]), point.y)
     end
-    #Z_not_psd .= Symmetric(C .- reshape(Aty, n, n))
     for b in eachindex(Z_not_psds, Cs, ns)
         Z_not_psds[b] .= Cs[b]
         n = ns[b]
@@ -886,8 +866,7 @@ function compute_errors(
                 eigenvectors = F.vectors
             end
 
-            #Z .= F.vectors * Diagonal(max.(F.values, zero(T))) * F.vectors'
-            #fill!(tmp_n_n, zero(T))
+            # Z .= eigenvectors * Diagonal(max.(eigenvalues, zero(T))) * eigenvectors'
             for i in 1:n, j in 1:n
                 tmp_n_ns[b][i, j] = sqrt(max(zero(T), eigenvalues[j])) * eigenvectors[i, j]
             end
@@ -897,7 +876,7 @@ function compute_errors(
             end
 
             # to avoid cancellation when computing Z - Z_not_psd, directly compute Zdiff
-            # Zdiff .= F.vectors * Diagonal(min.(F.values, zero(T))) * F.vectors'
+            # Zdiff .= eigenvectors * Diagonal(min.(eigenvalues, zero(T))) * eigenvectors'
 
             for i in 1:n
                 for j in 1:n
@@ -907,7 +886,6 @@ function compute_errors(
             end
 
             mul!(Z_diffs[b], tmp_n_ns[b], transpose(tmp_n_ns[b]))
-            #@assert issymmetric(Z_diffs[b])
         end
 
         dinf = maximum(norm.(Z_diffs, Inf)) / (one(T) + maximum(norm.(Cs, Inf)))

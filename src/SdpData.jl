@@ -1,9 +1,5 @@
 # SDP input format
 
-using SparseArrays
-
-export SdpData
-
 """
     struct SdpData{
         T<:AbstractFloat,
@@ -111,7 +107,6 @@ struct SdpData{
             else # dense matrices
                 my_A::M = zeros(T, m, ns[i] * ns[i])
                 for j in 1:m
-                    # my_A[j, :] .= vec(A[j])
                     my_A[j, :] .= reshape(view(A[j], :, :), :)
                 end
                 push!(As_vec, my_A)
@@ -223,7 +218,6 @@ function scale_sdp(
 }
     tstart::Float64 = time()
 
-    #A s::Vector{Vector{M}} = deepcopy(sdp.As)
     As::Vector{Vector{M}} = map(x -> copy.(x), sdp.As)
 
     b::Vector{T} = deepcopy(sdp.b)
@@ -241,11 +235,7 @@ function scale_sdp(
     if use_scaling
         # scale each constraint separately
         for i in eachindex(b)
-
-            # number_of_cols = sum(count(x->nnz(x)>0, eachcol(A[i])) for A in As) 
-
-            #scale_constraints[i] = maximum(norm(A[i]) for A in As)
-            scale_constraints[i] = norm([norm(A[i]) for A in As]) #* sqrt(number_of_cols)
+            scale_constraints[i] = norm([norm(A[i]) for A in As])
             if iszero(scale_constraints[i])
                 scale_constraints[i] = one(T)
             end
@@ -260,11 +250,8 @@ function scale_sdp(
         end
     end
 
-    scale_A::T = use_scaling ? maximum(norm(Ai) for A in As for Ai in A) : one(T) # TODO parallelize?
-    #scale_A::T = use_scaling ? norm([norm(Ai) for A in As for Ai in A]) : one(T) # TODO parallelize?
+    scale_A::T = use_scaling ? maximum(norm(Ai) for A in As for Ai in A) : one(T)
     scale_b::T = use_scaling ? norm(b) : one(T)
-    # scale_b::T = use_scaling ? scale_A : one(T)
-    #scale_C::T = use_scaling ? maximum(norm(C) for C in Cs) : one(T)
     scale_C::T = use_scaling ? norm([norm(C) for C in Cs]) : one(T)
     if iszero(scale_A)
         scale_A = one(T)
@@ -302,9 +289,8 @@ function scale_sdp(
         @printf "\nCreating the scaled SDP took %.2f seconds\n" time_scaling
     end
 
-    return SdpData(As, b, Cs, sdp.index_ineq_start),
-    scale_constraints, scale_A, scale_b, scale_C,
-    time_scaling
+    scaled_sdp = SdpData(As, b, Cs, sdp.index_ineq_start)
+    return scaled_sdp, scale_constraints, scale_A, scale_b, scale_C
 end
 
 function print_coefficient_ranges(
@@ -318,68 +304,18 @@ function print_coefficient_ranges(
     @printf "C range: [%.0e, %.0e]\n" min_val max_val
 end
 
-function coefficient_range(As::Vector{Vector{Matrix{T}}}) where {T<:Real}
-    min_val, max_val = typemax(T), zero(T)
-    for A in As
-        for Ai in A
-            for x in Ai
-                ax = abs(x)
-                if ax > zero(T)
-                    min_val = min(min_val, ax)
-                    max_val = max(max_val, ax)
-                end
-            end
-        end
-    end
-    return min(min_val, max_val), max_val
+function coefficient_range(As::Vector{<:Vector{<:AbstractMatrix}})
+    return coefficient_range(reduce(vcat, As))
 end
 
-function coefficient_range(As::Vector{Vector{SparseMatrixCSC{T,Int64}}}) where {T<:Real}
-    min_val, max_val = typemax(T), zero(T)
-    for A in As
-        for Ai in A
-            for x in nonzeros(Ai)
-                ax = abs(x)
-                if ax > zero(T)
-                    min_val = min(min_val, ax)
-                    max_val = max(max_val, ax)
-                end
-            end
-        end
-    end
-    return min(min_val, max_val), max_val
+function coefficient_range(b::Vector{<:Real})
+    return coefficient_range([b])
 end
 
-function coefficient_range(b::Vector{T}) where {T<:Real}
+function coefficient_range(arrays::Vector{<:AbstractArray{T}}) where {T<:Real}
     min_val, max_val = typemax(T), zero(T)
-    for x in b
-        ax = abs(x)
-        if ax > zero(T)
-            min_val = min(min_val, ax)
-            max_val = max(max_val, ax)
-        end
-    end
-    return min(min_val, max_val), max_val
-end
-
-function coefficient_range(Cs::Vector{Matrix{T}}) where {T<:Real}
-    min_val, max_val = typemax(T), zero(T)
-    for C in Cs
-        for x in C
-            ax = abs(x)
-            if ax > zero(T)
-                min_val = min(min_val, ax)
-                max_val = max(max_val, ax)
-            end
-        end
-    end
-    return min(min_val, max_val), max_val
-end
-
-function coefficient_range(Cs::Vector{SparseMatrixCSC{T,Int64}}) where {T<:Real}
-    min_val, max_val = typemax(T), zero(T)
-    for C in Cs
-        for x in nonzeros(C)
+    for A in arrays
+        for x in (issparse(A) ? nonzeros(A) : A)
             ax = abs(x)
             if ax > zero(T)
                 min_val = min(min_val, ax)

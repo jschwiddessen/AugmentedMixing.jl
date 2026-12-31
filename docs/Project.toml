@@ -1,3 +1,6 @@
 [deps]
 AugmentedMixing = "73c46ca0-0a9b-4359-b09e-d5c0842a0574"
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+
+[compat]
+Documenter = "1"

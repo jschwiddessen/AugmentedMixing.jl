@@ -1,10 +1,10 @@
-# AugmentedMixing
+# AugmentedMixing.jl
 
 [![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://jschwiddessen.github.io/AugmentedMixing.jl/stable/)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://jschwiddessen.github.io/AugmentedMixing.jl/dev/)
 [![Build Status](https://github.com/jschwiddessen/AugmentedMixing.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/jschwiddessen/AugmentedMixing.jl/actions/workflows/CI.yml?query=branch%3Amain)
 
-__AugmentedMixing.jl__ is a Julia implementation of the **Augmented Mixing Method** for solving general large-scale SDPs of the form
+__AugmentedMixing.jl__ is a Julia implementation of the **Augmented Mixing Method** for solving general large-scale semidefinite programs (SDPs) of the form
 
 ```math
 \begin{array}{rl}
@@ -15,12 +15,10 @@ __AugmentedMixing.jl__ is a Julia implementation of the **Augmented Mixing Metho
 \end{array}
 ```
 
-This method features a Burer-Monteiro factorization-based algorithm in which all factorization matrices are updated in a column-wise fashion and is in particular designed to handle a large number of inequality constraints.
+The method is based on the Burer-Monteiro factorization, updates all factorization matrices column by column, and is in particular designed to handle a large number of inequality constraints.
 
 ## Installation
-This package is registered in the Julia General registry. To install it, do the following:
-
-From the Julia REPL, press `]` to enter Pkg mode and run:
+This package is registered in the Julia General registry. To install it, press `]` in the Julia REPL to enter Pkg mode and run:
 ```julia-repl
 pkg> add AugmentedMixing
 ```
@@ -50,24 +48,21 @@ C \;=\;
 In Julia, we can formulate and solve this SDP in the following way:
 
 ```julia
-using AugmentedMixing
-using SparseArrays, LinearAlgebra
+using AugmentedMixing, SparseArrays
 
 As = [sparse([i], [i], [1.0], 5, 5) for i in 1:5] # Vector of sparse constraint matrices
-b  = ones(5) # Right-hand side vector
+b = ones(5) # Right-hand side vector
 C = [-3.0  1    1   0   1;
       1   -2    1   0   0;
       1    1   -3   1   0;
       0    0    1  -1   0;
       1    0    0   0  -1]
 
-# Build SDP instance that can be passed to augmented_mixing().
-# The last argument needs to be set to the index of the first inequality constraint in the SDP.
-# However, since our SDP does not involve any inequalities,
-# we set the last argument to the number of equality constraints plus one.
+# Build the SDP instance. The last argument is the index of the first inequality
+# constraint. Since there are no inequalities here, we set it to length(b) + 1.
 sdp = SdpData(As, b, C, length(b) + 1)
 
-# Run Augmented Mixing Method with default parameters
+# Run the Augmented Mixing Method with default parameters
 Xs, y, Zs, status, ws = augmented_mixing(sdp)
 ```
 
@@ -117,30 +112,37 @@ Creating "data" took 0.00 seconds
 |     40       0.0|-1.700000000000e+01 -1.700000000000e+01|1.2e-16 1.9e-16     Inf     Inf 1.7e-18|8.2e-01|      1797    12.6    181|       5|3.8e-16 1.0e-15 1.4e-15 3.8e-01|
 |     50       0.0|-1.700000000000e+01 -1.700000000000e+01|1.2e-16 3.8e-17 0.0e+00 8.1e-17 3.8e-17|7.5e-01|      2754    19.1     94|       5|1.1e-16 1.2e-16 2.3e-16 9.4e-01|
 ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 ```
 
-For warm-starting (including high-precision runs), a list of all available parameters of augmented_mixing(), and different ways to specify SDPs, we refer to the documentation of this package and the preprint listed below.
+`augmented_mixing` returns the primal matrices `Xs`, the dual multipliers `y`, the dual slack matrices `Zs`, the reason for termination `status`, and a struct `ws` that can be used for a warm start.
+
+For warm-starting (including high-precision runs), a list of all available parameters of `augmented_mixing`, and different ways to specify SDPs, we refer to the documentation of this package and the paper listed below.
 
 ## Documentation
 - **Stable:** https://jschwiddessen.github.io/AugmentedMixing.jl/stable
 - **Dev:** https://jschwiddessen.github.io/AugmentedMixing.jl/dev
 
 ## References
-This package is based on the following preprint:
+This package is based on the following paper:
 
-Daniel Brosch, Jan Schwiddessen, Angelika Wiegele. (2025). _The Augmented Mixing Method: Computing High-Accuracy Primal-Dual Solutions to Large-Scale SDPs via Column Updates._ [Manuscript submitted for publication].
+Daniel Brosch, Jan Schwiddessen, Angelika Wiegele. (2026). _The Augmented Mixing Method: Computing High-Accuracy Primal-Dual Solutions to Large-Scale SDPs via Column Updates._ Optimization Methods and Software, 41(3), 754–796. https://doi.org/10.1080/10556788.2026.2683647
+
+A preprint is available at https://arxiv.org/abs/2507.20386.
 
 ## Citation
 If you use this package in your academic work, please cite the following:
-```
-@misc{brosch2025augmented,
-      title={The Augmented Mixing Method: Computing High-Accuracy Primal-Dual Solutions to Large-Scale SDPs via Column Updates}, 
+```bibtex
+@article{brosch2026augmented,
+      title={The Augmented Mixing Method: Computing High-Accuracy Primal-Dual Solutions to Large-Scale {SDPs} via Column Updates},
       author={Daniel Brosch and Jan Schwiddessen and Angelika Wiegele},
-      year={2025},
-      eprint={2507.20386},
-      archivePrefix={arXiv},
-      primaryClass={math.OC},
-      url={https://arxiv.org/abs/2507.20386}, 
+      journal={Optimization Methods and Software},
+      volume={41},
+      number={3},
+      pages={754--796},
+      year={2026},
+      doi={10.1080/10556788.2026.2683647},
 }
 ```
+
+## License
+This package is licensed under the GNU General Public License v3.0 or later, see [LICENSE](LICENSE).

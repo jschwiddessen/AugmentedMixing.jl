@@ -282,6 +282,7 @@ end
             (; tol=1e-8),
             (; mu_start=10.0),
             (; time_limit=600.0),
+            (; time_limit=600),
             (; iters_Z=1),
             (; scaling=false),
             (; shuffling=true),
