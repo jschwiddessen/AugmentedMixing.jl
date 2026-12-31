@@ -21,7 +21,7 @@ using LinearAlgebra, Optim, Printf, SparseArrays
 using Random: shuffle!
 import GenericLinearAlgebra # provides eigen() for extended precision types, e.g., Double64 and BigFloat
 
-export augmented_mixing, WarmStart
+export augmented_mixing, SdpData, WarmStart
 
 """
     struct WarmStart{T<:AbstractFloat}
@@ -505,7 +505,7 @@ function augmented_mixing(
     @printf "coefficient ranges of original SDP:\n"
     print_coefficient_ranges(original_sdp)
 
-    sdp::SdpData{T,M,M2}, scale_constraints::Vector{T}, scale_A::T, scale_b::T, scale_C::T, time_scaling::Float64 = scale_sdp(
+    sdp::SdpData{T,M,M2}, scale_constraints::Vector{T}, scale_A::T, scale_b::T, scale_C::T = scale_sdp(
         original_sdp, scaling
     ) # we work with this SDP internally
     if scaling
@@ -514,7 +514,6 @@ function augmented_mixing(
     end
 
     (;
-        As::Vector{Vector{M}},
         As_vec::Vector{M},
         b::Vector{T},
         Cs::Vector{M2},
@@ -575,7 +574,7 @@ function augmented_mixing(
     last_iter_evals::Vector{Int64} = zeros(Int64, 10)
     last_max_evals::Vector{Int64} = zeros(Int64, length(last_iter_evals))
 
-    printStart()
+    print_header()
     primal_obj, dual_obj, gap, pinf, dinf, compl, compl_not_psd_abs = compute_errors(
         sdp,
         point,
@@ -591,7 +590,7 @@ function augmented_mixing(
     )
     primal_obj *= scale_b * scale_C / scale_A
     dual_obj *= scale_b * scale_C / scale_A
-    printUpdate(
+    print_update(
         iter,
         time() - tstart,
         primal_obj,
@@ -688,7 +687,7 @@ function augmented_mixing(
         end
 
         if iter % (15 * length(last_iter_evals)) == 0
-            printStart()
+            print_header()
         end
 
         p_rat .= b .- point.AX
@@ -706,7 +705,7 @@ function augmented_mixing(
 
         primal_obj *= scale_b * scale_C / scale_A
         dual_obj *= scale_b * scale_C / scale_A
-        printUpdate(
+        print_update(
             iter,
             time() - tstart,
             primal_obj,
@@ -812,7 +811,6 @@ function compute_errors(
     @assert all(issymmetric, point.Xs)
 
     (;
-        As::Vector{Vector{M}},
         As_vec::Vector{M},
         Cs::Vector{M2},
         b::Vector{T},

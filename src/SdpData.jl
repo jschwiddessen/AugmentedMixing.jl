@@ -1,9 +1,5 @@
 # SDP input format
 
-using SparseArrays
-
-export SdpData
-
 """
     struct SdpData{
         T<:AbstractFloat,
@@ -293,9 +289,8 @@ function scale_sdp(
         @printf "\nCreating the scaled SDP took %.2f seconds\n" time_scaling
     end
 
-    return SdpData(As, b, Cs, sdp.index_ineq_start),
-    scale_constraints, scale_A, scale_b, scale_C,
-    time_scaling
+    scaled_sdp = SdpData(As, b, Cs, sdp.index_ineq_start)
+    return scaled_sdp, scale_constraints, scale_A, scale_b, scale_C
 end
 
 function print_coefficient_ranges(

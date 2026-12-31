@@ -1,6 +1,6 @@
 # Terminal output
 
-function printStart()
+function print_header()
     print_dashed_line()
     @printf(
         stdout,
@@ -27,7 +27,7 @@ function printStart()
     return print_dashed_line()
 end
 
-function printUpdate(
+function print_update(
     iter::Int64,
     secs::Float64,
     primal_obj::T,
