@@ -128,20 +128,20 @@ struct Data{
     M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}}, # for constraints
     M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}}, # for cost matrices
 }
-    Bi_tildes::Vector{Vector{M}} # matrices Bi_tildes[b][i] where b is a block and i in [ns[b]]; each matrix Bi_tildes[b][i] is an (m x ns[i])-matrix
-    Aj_iis::Vector{Vector{Vector{T}}} # vectors Aj_iis[b][i] where b is a block and i in [ns[b]] vector of vectors; each vector has length m and contains all entries Aj_ii
+    Bi_tildes::Vector{Vector{M}} # matrices Bi_tildes[b][i] where b is a block and i in [ns[b]]; each matrix Bi_tildes[b][i] is a (length(my_indicess[b][i]) x ns[b])-matrix
+    Aj_iis::Vector{Vector{Vector{T}}} # vectors Aj_iis[b][i] where b is a block and i in [ns[b]]; each vector has length m and contains all entries Aj_ii
     AX_new::Vector{T} # to store the new value of A(X) during column updates; length m
     vi_diffs::Vector{Vector{T}} # vi_new - vi_old; vi_diffs[b] for block b
     V_T_vi_diffs::Vector{Vector{T}} # to store V^T * vi_diff; V_T_vi_diffs[b] for block b
     C_i_tildes::Vector{Vector{Vector{T}}} # vectors C_i_tildes[b][i] where b is a block and i in [ns[b]]; each vector has length ns[b] and contains column i of Cs[b] with a zero at position i
     b_minus_AX::Vector{T} # to store b - A(X) during column updates; length m
-    minus_Bis::Vector{Vector{M}} # matrices -Bis[b][i] where b is a block and i in [ns[b]]; each matrix -Bis[b][i] is an (m x ns[i])-matrix
+    minus_Bis::Vector{Vector{M}} # matrices minus_Bis[b][i] where b is a block and i in [ns[b]]; each matrix minus_Bis[b][i] is an (ns[b] x length(my_indicess[b][i]))-matrix
     y_plus_mu_b_minus_AX::Vector{T} # to store y + mu * (b - A(X)) during column updates; length m
     tmp_ns::Vector{Vector{T}} # vectors tmp_ns[b] where b is a block; each vector has length ns[b]
     vi_olds::Vector{Vector{T}} # vectors vi_olds[b] where b is a block; to store the previous column vi before updating
     tmp_vis::Vector{Vector{T}} # vectors tmp_vis[b] where b is a block; used during column updates
     my_indicess::Vector{Vector{Vector{Int}}} # vectors my_indicess[b][i] where b is a block and i in [ns[b]]; each vector contains all indices in which i (of block b) is involved
-    tmp_my_indicess::Vector{Vector{Vector{T}}} # vectors tmp_my_indicess[b][i] where b is a block and i in [ns[b]]; each vector tmp_my_indicess[b][i] has length my_indicess[b][i]
+    tmp_my_indicess::Vector{Vector{Vector{T}}} # vectors tmp_my_indicess[b][i] where b is a block and i in [ns[b]]; each vector tmp_my_indicess[b][i] has the same length as my_indicess[b][i]
     ineq_starts::Vector{Vector{Int64}} # vectors ineq_starts[b][i] where b is a block and i in [ns[b]]; each ineq_starts[b][i] contains the first index stored in my_indicess[b][i] that corresponds to an inequality
 
     function Data{T,M,M2}(
@@ -261,7 +261,7 @@ end
 end
 
 # function and gradient evaluation
-# The funtion returns the function value and stores the gradient in "grad"
+# The function returns the function value and stores the gradient in "grad"
 function f_and_g!(
     grad::Vector{T},
     vi::Vector{T},
@@ -364,18 +364,18 @@ function update_column!(
         data.tmp_vis[b], # starting point
         LBFGS(), # algorithm
         Optim.Options(;
-            x_abstol=zero(T), # Absolute tolerance in changes of the input vector x, in infinity norm. Defaults to 0.0.
-            x_reltol=zero(T), # Relative tolerance in changes of the input vector x, in infinity norm. Defaults to 0.0.
-            f_abstol=zero(T), # Absolute tolerance in changes of the objective value. Defaults to 0.0.
-            f_reltol=zero(T), # Relative tolerance in changes of the objective value. Defaults to 0.0.
-            g_abstol=g_tol, # Absolute tolerance in the gradient, in infinity norm. Defaults to 1e-8. For gradient free methods, this will control the main convergence tolerance, which is solver specific.
-            f_calls_limit=max_evals, # A soft upper limit on the number of objective calls. Defaults to 0 (unlimited).
-            g_calls_limit=0, # A soft upper limit on the number of gradient calls. Defaults to 0 (unlimited).
-            h_calls_limit=0, # A soft upper limit on the number of Hessian calls. Defaults to 0 (unlimited).
-            allow_f_increases=true, # Allow steps that increase the objective value. Defaults to true. Note that, when this setting is true, the last iterate will be returned as the minimizer even if the objective increased.
-            successive_f_tol=1, # Determines the number of times the objective is allowed to increase across iterations. Defaults to 1.
-            iterations=max_evals, # How many iterations will run before the algorithm gives up? Defaults to 1_000.
-            time_limit=NaN, # A soft upper limit on the total run time. Defaults to NaN (unlimited).
+            x_abstol=zero(T),
+            x_reltol=zero(T),
+            f_abstol=zero(T),
+            f_reltol=zero(T),
+            g_abstol=g_tol,
+            f_calls_limit=max_evals,
+            g_calls_limit=0,
+            h_calls_limit=0,
+            allow_f_increases=true,
+            successive_f_tol=1,
+            iterations=max_evals,
+            time_limit=NaN,
         ),
     )
 
@@ -621,7 +621,7 @@ function augmented_mixing(
         @assert all(all.(isfinite, point.Xs))
         @assert all(all.(isfinite, point.Vs))
 
-        AX_old .= point.AX # needed for computing d_res
+        AX_old .= point.AX # needed for computing d_rat
 
         iter_evals::Int64 = 0
         max_iter_evals::Int64 = 0
@@ -876,7 +876,7 @@ function compute_errors(
                 eigenvectors = F.vectors
             end
 
-            #Z .= F.vectors * Diagonal(max.(F.values, zero(T))) * F.vectors'
+            # Z .= eigenvectors * Diagonal(max.(eigenvalues, zero(T))) * eigenvectors'
             for i in 1:n, j in 1:n
                 tmp_n_ns[b][i, j] = sqrt(max(zero(T), eigenvalues[j])) * eigenvectors[i, j]
             end
@@ -886,7 +886,7 @@ function compute_errors(
             end
 
             # to avoid cancellation when computing Z - Z_not_psd, directly compute Zdiff
-            # Zdiff .= F.vectors * Diagonal(min.(F.values, zero(T))) * F.vectors'
+            # Zdiff .= eigenvectors * Diagonal(min.(eigenvalues, zero(T))) * eigenvectors'
 
             for i in 1:n
                 for j in 1:n
