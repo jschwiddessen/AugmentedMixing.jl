@@ -18,6 +18,8 @@ We refer to the preprint https://arxiv.org/abs/2507.20386 for implementation det
 module AugmentedMixing
 
 using LinearAlgebra, Optim, Printf, SparseArrays
+using Random: shuffle!
+import GenericLinearAlgebra # provides eigen() for extended precision types, e.g., Double64 and BigFloat
 
 export augmented_mixing, WarmStart
 
@@ -81,7 +83,7 @@ mutable struct Point{T}
                 V::Matrix{T} = randn(T, min(ks[b], ns[b]), ns[b])
                 foreach(v -> v .= v ./ norm(v), eachcol(V))
                 push!(Vs, V)
-                X::Matrix{T} = V' * V
+                X::Matrix{T} = Symmetric(V' * V) # V' * V may be slightly unsymmetric in extended precision
                 @assert issymmetric(X)
                 push!(Xs, X)
             end
@@ -103,12 +105,14 @@ mutable struct Point{T}
             )
             @assert length(warm_start.y) == m
 
+            # work on copies such that the warm start object of the user is never modified
+            Vs = [Matrix{T}(V) for V in warm_start.Vs]
             return new{T}(
-                [V' * V for V in warm_start.Vs], # Xs
-                warm_start.y, # y
+                [Matrix{T}(Symmetric(V' * V)) for V in Vs], # Xs
+                Vector{T}(warm_start.y), # y
                 zero(T), # CX
                 zeros(T, m), # AX
-                warm_start.Vs, # Vs
+                Vs, # Vs
                 warm_start.mu, # mu
             )
         end
@@ -287,8 +291,10 @@ function f_and_g!(
     @views data.b_minus_AX[my_indices] .= sdp.b[my_indices] .- data.AX_new[my_indices] # O(m)
     @views data.y_plus_mu_b_minus_AX[my_indices] .= point.y[my_indices] # O(m)
     @views data.y_plus_mu_b_minus_AX[my_indices] .+= point.mu .* data.b_minus_AX[my_indices] # O(m)
+    inactive_y_squared::T = zero(T) # sum of y_j^2 over all inactive inequalities j
     for ineq in data.ineq_starts[b][i]:length(my_indices) # O(m)
         if data.y_plus_mu_b_minus_AX[my_indices[ineq]] < zero(T) # O(1)
+            inactive_y_squared += point.y[my_indices[ineq]]^2 # O(1)
             data.y_plus_mu_b_minus_AX[my_indices[ineq]] = zero(T) # O(1)
             data.b_minus_AX[my_indices[ineq]] = zero(T) # O(1)
         end
@@ -307,7 +313,8 @@ function f_and_g!(
                   T(0.5) *
                   point.mu *
                   dot(data.b_minus_AX[my_indices], data.b_minus_AX[my_indices]) +
-                  dot(point.y[my_indices], data.b_minus_AX[my_indices]) # O(m)
+                  dot(point.y[my_indices], data.b_minus_AX[my_indices]) -
+                  inactive_y_squared / (T(2) * point.mu) # O(m)
 end
 
 function update_column!(
@@ -515,7 +522,7 @@ function augmented_mixing(
         As::Vector{Vector{M}},
         As_vec::Vector{M},
         b::Vector{T},
-        Cs::Vector{Matrix{T}},
+        Cs::Vector{M2},
         m::Int64,
         ns::Vector{Int64},
         index_ineq_start::Int64,
@@ -812,7 +819,7 @@ function compute_errors(
     (;
         As::Vector{Vector{M}},
         As_vec::Vector{M},
-        Cs::Vector{Matrix{T}},
+        Cs::Vector{M2},
         b::Vector{T},
         m::Int64,
         ns::Vector{Int64},
@@ -885,7 +892,9 @@ function compute_errors(
                 tmp_n_ns[b][i, j] = sqrt(max(zero(T), eigenvalues[j])) * eigenvectors[i, j]
             end
             mul!(Zs[b], tmp_n_ns[b], transpose(tmp_n_ns[b]))
-            #@assert issymmetric(Zs[b])
+            for i in 1:n, j in (i + 1):n # Zs[b] may be slightly unsymmetric in extended precision
+                Zs[b][j, i] = Zs[b][i, j]
+            end
 
             # to avoid cancellation when computing Z - Z_not_psd, directly compute Zdiff
             # Zdiff .= F.vectors * Diagonal(min.(F.values, zero(T))) * F.vectors'

@@ -246,6 +246,9 @@ function scale_sdp(
 
             #scale_constraints[i] = maximum(norm(A[i]) for A in As)
             scale_constraints[i] = norm([norm(A[i]) for A in As]) #* sqrt(number_of_cols)
+            if iszero(scale_constraints[i])
+                scale_constraints[i] = one(T)
+            end
             b[i] /= scale_constraints[i]
             for A in As
                 if issparse(A[i])
@@ -263,6 +266,12 @@ function scale_sdp(
     # scale_b::T = use_scaling ? scale_A : one(T)
     #scale_C::T = use_scaling ? maximum(norm(C) for C in Cs) : one(T)
     scale_C::T = use_scaling ? norm([norm(C) for C in Cs]) : one(T)
+    if iszero(scale_A)
+        scale_A = one(T)
+    end
+    if iszero(scale_b)
+        scale_b = one(T)
+    end
     if iszero(scale_C)
         scale_C = one(T)
     end
@@ -322,7 +331,7 @@ function coefficient_range(As::Vector{Vector{Matrix{T}}}) where {T<:Real}
             end
         end
     end
-    return min_val, max_val
+    return min(min_val, max_val), max_val
 end
 
 function coefficient_range(As::Vector{Vector{SparseMatrixCSC{T,Int64}}}) where {T<:Real}
@@ -338,7 +347,7 @@ function coefficient_range(As::Vector{Vector{SparseMatrixCSC{T,Int64}}}) where {
             end
         end
     end
-    return min_val, max_val
+    return min(min_val, max_val), max_val
 end
 
 function coefficient_range(b::Vector{T}) where {T<:Real}
@@ -350,7 +359,7 @@ function coefficient_range(b::Vector{T}) where {T<:Real}
             max_val = max(max_val, ax)
         end
     end
-    return min_val, max_val
+    return min(min_val, max_val), max_val
 end
 
 function coefficient_range(Cs::Vector{Matrix{T}}) where {T<:Real}
@@ -364,7 +373,7 @@ function coefficient_range(Cs::Vector{Matrix{T}}) where {T<:Real}
             end
         end
     end
-    return min_val, max_val
+    return min(min_val, max_val), max_val
 end
 
 function coefficient_range(Cs::Vector{SparseMatrixCSC{T,Int64}}) where {T<:Real}
@@ -378,5 +387,5 @@ function coefficient_range(Cs::Vector{SparseMatrixCSC{T,Int64}}) where {T<:Real}
             end
         end
     end
-    return min_val, max_val
+    return min(min_val, max_val), max_val
 end
