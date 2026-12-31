@@ -780,8 +780,6 @@ function augmented_mixing(
         Z .*= scale_C
     end
 
-    print_dashed_line()
-
     warm_start::WarmStart{T} = WarmStart(point.mu, point.Vs, point.y)
 
     return point.Xs, tmp_m, Zs, status_code, warm_start
