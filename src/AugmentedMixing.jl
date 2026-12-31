@@ -417,7 +417,7 @@ end
     Xs, y, Zs, status, ws = augmented_mixing(sdp::SdpData{T,M,M2};
                      tol::T = T(1e-12),
                      mu_start::T = T(sqrt(maximum(sdp.ns))),
-                     time_limit::Float64 = typemax(Float64),
+                     time_limit::Real = Inf,
                      max_iters::Int = typemax(Int),
                      iters_Z::Int = 50,
                      scaling::Bool = true,
@@ -469,7 +469,7 @@ function augmented_mixing(
     original_sdp::SdpData{T,M,M2};
     tol::T=T(1e-12),
     mu_start::T=T(sqrt(maximum(original_sdp.ns))),
-    time_limit::Float64=typemax(Float64),
+    time_limit::Real=Inf,
     max_iters::Int64=typemax(Int64),
     iters_Z::Int64=50,
     scaling::Bool=true,
