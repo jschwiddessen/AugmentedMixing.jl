@@ -825,13 +825,7 @@ function compute_errors(
     dual_obj::T = dot(b, point.y)
     gap::T = abs(primal_obj - dual_obj) / (one(T) + abs(primal_obj) + abs(dual_obj))
 
-    tmp_m .= 0
-    for b in eachindex(As_vec, point.Xs)
-        mul!(tmp_m, As_vec[b], reshape(view(point.Xs[b], :, :), :), one(T), one(T))
-    end
-
-    tmp_m .*= -one(T)
-    tmp_m .+= b
+    tmp_m .= b .- point.AX
     for ineq in index_ineq_start:m
         tmp_m[ineq] = max(zero(T), tmp_m[ineq])
     end
