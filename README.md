@@ -39,11 +39,11 @@ where
 ```math
 C \;=\;
 \begin{bmatrix}
-3 & -1 & -1 & 0 & -1 \\
--1 & 2 & -1 & 0 & 0 \\
--1 & -1 & 3 & -1 & 0 \\
-0 & 0 & -1 & 1 & 0 \\
--1 & 0 & 0 & 0 & 1
+-3 & 1 & 1 & 0 & 1 \\
+1 & -2 & 1 & 0 & 0 \\
+1 & 1 & -3 & 1 & 0 \\
+0 & 0 & 1 & -1 & 0 \\
+1 & 0 & 0 & 0 & -1
 \end{bmatrix}.
 ```
 
@@ -68,7 +68,7 @@ C = [-3.0  1    1   0   1;
 sdp = SdpData(As, b, C, length(b) + 1)
 
 # Run Augmented Mixing Method with default parameters
-Xs, y, Zs = augmented_mixing(sdp)
+Xs, y, Zs, status, ws = augmented_mixing(sdp)
 ```
 
 You will see something like this:
