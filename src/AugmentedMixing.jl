@@ -63,10 +63,11 @@ Solve the SDP provided in `sdp` using the Augmented Mixing Method.
 
 # Optional keyword arguments
 - `tol`: stopping tolerance
-- `mu_start`: initial value of penalty parameter
+- `mu_start`: initial value of penalty parameter (ignored if `warm_start` is specified)
 - `time_limit`: maximum wall-clock time in seconds
 - `max_iters`: maximum number of outer iterations
-- `iters_Z`: frequency for computing psd projections
+- `iters_Z`: frequency for computing psd projections (only computed if all other errors are
+  below `tol`)
 - `scaling`: whether automatic scaling is applied
 - `shuffling`: whether column update order is randomized
 - `double_sweep`: whether columns are updated in both forward and reverse order
@@ -75,6 +76,7 @@ Solve the SDP provided in `sdp` using the Augmented Mixing Method.
 - `delta`: relative tolerance for solving subproblems
 - `epsilon`: absolute tolerance for solving subproblems
 - `max_evals`: maximum number of function and gradient evaluations per column update
+  (checked after each L-BFGS iteration)
 - `tau`: factor for updating the penalty parameter
 - `rat_min`: lower bound for ratio-based balancing of penalty parameter
 - `rat_max`: upper bound for ratio-based balancing of penalty parameter

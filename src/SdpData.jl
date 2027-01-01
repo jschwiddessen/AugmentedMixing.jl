@@ -19,8 +19,8 @@ minimize `< C_1 , X_1 > + ... + < C_q , X_q >` subject to
 semidefinite matrices
 
 # Notes
-All provided matrices must be symmetric. All matrices and vectors must be either of type
-Matrix{T} or SparseMatrixCSC{T,Int}.
+All provided matrices must be symmetric. All matrices must be either of type Matrix{T} or
+SparseMatrixCSC{T,Int}, and b must be of type Vector{T}.
 
 Inequality constraints are supported. All affine constraints must be ordered such that all
 equality constraints appear first, followed by all inequality constraints. The argument

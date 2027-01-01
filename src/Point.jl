@@ -12,6 +12,9 @@ Struct to save a state snapshot for warm-starting [`augmented_mixing`](@ref).
   `X_b = V_b' * V_b`)
 - `y`: dual multipliers for affine constraints (nonnegative for inequalities)
 
+These values belong to the internally scaled SDP. Therefore, the keyword `scaling` should
+have the same value when the struct is used for a warm start.
+
 Two constructors are provided:
 - `WarmStart(mu, Vs, y)` - not recommended to be used
 - `WarmStart(ws::WarmStart{T}, T_new::Type)` - convert a struct WarmStart to another
