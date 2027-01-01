@@ -423,4 +423,15 @@ end
             end
         end
     end
+
+    @testset "random starting points" begin
+        # SDP of the README example
+        As = [sparse([i], [i], [1.0], 5, 5) for i in 1:5]
+        C = [-3.0 1 1 0 1; 1 -2 1 0 0; 1 1 -3 1 0; 0 0 1 -1 0; 1 0 0 0 -1]
+        sdp = SdpData(As, ones(5), C, 6)
+        for seed in 1:300
+            Random.seed!(seed)
+            @test solve(sdp)[4] == :tol
+        end
+    end
 end

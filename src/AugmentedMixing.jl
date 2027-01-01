@@ -347,20 +347,13 @@ function update_column!(
 
     @views data.tmp_vis[b] .= data.vi_olds[b] # O(k)
 
-    local evals::Int
-
-    last_f::T = zero(T)
-    function f(vi::Vector{T})
-        return last_f
+    function fg!(grad::Vector{T}, vi::Vector{T})
+        return f_and_g!(grad, vi, b, i, sdp, point, data.vi_olds[b], data)
     end
-    function grad!(grad::Vector{T}, vi::Vector{T})
-        last_f = f_and_g!(grad, vi, b, i, sdp, point, data.vi_olds[b], data)
-        return grad
-    end
+    f(vi::Vector{T}) = fg!(similar(vi), vi) # only the function value; rarely needed
 
     res = Optim.optimize(
-        f, # function
-        grad!, # gradient
+        OnceDifferentiable(f, fg!, fg!, data.tmp_vis[b], zero(T)), # function and gradient
         data.tmp_vis[b], # starting point
         LBFGS(), # algorithm
         Optim.Options(;
@@ -379,8 +372,7 @@ function update_column!(
         ),
     )
 
-    @assert Optim.f_calls(res) == Optim.g_calls(res) # our implementation relies on this
-    evals = Optim.g_calls(res)
+    evals::Int64 = Optim.f_calls(res)
     data.tmp_vis[b] .= res.minimizer
 
     @assert all(isfinite, data.tmp_vis[b])
