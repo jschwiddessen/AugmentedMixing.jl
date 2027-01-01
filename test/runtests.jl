@@ -5,124 +5,19 @@ using LinearAlgebra, SparseArrays, DoubleFloats, Random
 
 Random.seed!(12345)
 
-@inline function vecInd(n::Int64, i::Int64, j::Int64)
-    @assert n >= 1
-    @assert 1 <= i && i <= n
-    @assert 1 <= j && j <= n
-    return i + n * (j - 1)
-end
-
-function random_qubo_instance(n, cuts::Bool, T)
-    C::Matrix{Float64} = Symmetric(rand(Float64, n, n))
-
-    num_cuts::Int64 = 4 * n * (n - 1) * (n - 2) / 6
-    m::Int64 = cuts ? n + num_cuts : n
-    b::Vector{T} = cuts ? [ones(T, n); -ones(T, num_cuts)] : ones(T, n)
-
-    I::Vector{Int64} = []
-    J::Vector{Int64} = []
-    V::Vector{T} = []
-
-    sizehint!(I, cuts ? n + 6 * num_cuts : n)
-    sizehint!(J, cuts ? n + 6 * num_cuts : n)
-    sizehint!(V, cuts ? n + 6 * num_cuts : n)
-
-    for i in 1:n
-        push!(I, i)
-        push!(J, vecInd(n, i, i))
-        push!(V, one(T))
-    end
-
+# Random QUBO instance; if "cuts" is true, then all triangle inequalities are added.
+function random_qubo_instance(n::Int, cuts::Bool)
+    C::Matrix{Float64} = Symmetric(rand(n, n))
+    A = [sparse([i], [i], [1.0], n, n) for i in 1:n]
     if cuts
-        next::Int64 = n + 1
-        for i in 1:n
-            for j in (i + 1):n
-                for k in (j + 1):n
-                    push!(I, next)
-                    push!(J, vecInd(n, i, j))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, i))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, i, k))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, i))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, k))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, j))
-                    push!(V, T(0.5))
-                    next += 1
-
-                    push!(I, next)
-                    push!(J, vecInd(n, i, j))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, i))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, i, k))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, i))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, k))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, j))
-                    push!(V, -T(0.5))
-                    next += 1
-
-                    push!(I, next)
-                    push!(J, vecInd(n, i, j))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, i))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, i, k))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, i))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, k))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, j))
-                    push!(V, -T(0.5))
-                    next += 1
-
-                    push!(I, next)
-                    push!(J, vecInd(n, i, j))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, i))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, i, k))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, i))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, k))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, j))
-                    push!(V, T(0.5))
-                    next += 1
-                end
-            end
+        signs = [(1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)]
+        for i in 1:n, j in (i + 1):n, k in (j + 1):n, (s_ij, s_ik, s_jk) in signs
+            E = sparse([i, i, j], [j, k, k], [s_ij, s_ik, s_jk] / 2, n, n)
+            push!(A, E + transpose(E))
         end
     end
-
-    return SdpData(SparseArrays.sparse!(I, J, V, m, n * n), b, -C, n + 1)
+    b = [ones(n); -ones(length(A) - n)]
+    return SdpData(A, b, -C, n + 1)
 end
 
 # Random SDP with two blocks, three equality constraints, and two inequality constraints.
@@ -133,7 +28,10 @@ function random_two_block_instance()
     index_ineq_start = 4
 
     random_symmetric(n) = Matrix(Symmetric(randn(n, n)))
-    random_positive_definite(n) = (V = randn(n, n); Matrix(Symmetric(V' * V + I)))
+    function random_positive_definite(n)
+        V = randn(n, n)
+        return Matrix(Symmetric(V' * V + I))
+    end
 
     As = [[random_symmetric(n) for _ in 1:m] for n in ns]
 
@@ -145,7 +43,8 @@ function random_two_block_instance()
     # The vector y is strictly feasible for the dual SDP.
     y = abs.(randn(m)) .+ 0.1
     Cs = [
-        Matrix(Symmetric(random_positive_definite(n) + sum(y .* A))) for (n, A) in zip(ns, As)
+        Matrix(Symmetric(random_positive_definite(n) + sum(y .* A))) for
+        (n, A) in zip(ns, As)
     ]
 
     return As, b, Cs, index_ineq_start
@@ -154,7 +53,7 @@ end
 # Solves an SDP without printing the log.
 function solve(sdp::SdpData; max_iters=10_000, kwargs...)
     return redirect_stdout(devnull) do
-        augmented_mixing(sdp; max_iters, kwargs...)
+        return augmented_mixing(sdp; max_iters, kwargs...)
     end
 end
 
@@ -198,7 +97,7 @@ end
 
 @testset verbose = true "AugmentedMixing.jl" begin
     # SDP with equality and inequality constraints that is used in several tests
-    qubo = random_qubo_instance(5, true, Float64)
+    qubo = random_qubo_instance(5, true)
 
     @testset "README example" begin
         readme = read(joinpath(pkgdir(AugmentedMixing), "README.md"), String)
@@ -215,7 +114,7 @@ end
         # Max-Cut relaxation of the 5-cycle (only the constraints of the QUBO instances are used)
         W = [mod(i - j, 5) in (1, 4) ? 1.0 : 0.0 for i in 1:5, j in 1:5]
         C = (W - 2I) / 4
-        basic = random_qubo_instance(5, false, Float64)
+        basic = random_qubo_instance(5, false)
         sdp = SdpData(basic.As_vec[1], basic.b, C, 6)
         test_optimal_value("Max-Cut", sdp, -(25 + 5 * sqrt(5)) / 8)
 
@@ -268,13 +167,24 @@ end
                 @test sdp.As_vec == [stack(vec, A; dims=1) for A in As]
 
                 # vectorized constraint matrices lead to the same SDP
-                @test SdpData(sdp.As_vec, b, sdp.Cs, index_ineq_start).As == As
+                @test SdpData(sdp.As_vec, b, sdp.Cs, index_ineq_start).As_vec == sdp.As_vec
 
                 Xs, y, Zs, status, ws = solve(sdp)
                 @test status == :tol
                 test_solution(sdp, Xs, y, Zs)
             end
         end
+    end
+
+    @testset "one dense block and one sparse block" begin
+        As, b, Cs, index_ineq_start = random_two_block_instance()
+        DenseOrSparse = Union{Matrix{Float64},SparseMatrixCSC{Float64,Int}}
+        mixed_As = Vector{DenseOrSparse}[As[1], sparse.(As[2])]
+        mixed_Cs = DenseOrSparse[Cs[1], sparse(Cs[2])]
+        sdp = SdpData(mixed_As, b, mixed_Cs, index_ineq_start)
+        Xs, y, Zs, status, ws = solve(sdp)
+        @test status == :tol
+        test_solution(sdp, Xs, y, Zs)
     end
 
     @testset "keyword arguments" begin
@@ -302,7 +212,8 @@ end
     end
 
     @testset "termination" begin
-        for (kwargs, expected_status) in (((; max_iters=3), :iter), ((; time_limit=1e-9), :time))
+        for (kwargs, expected_status) in
+            (((; max_iters=3), :iter), ((; time_limit=1e-9), :time))
             Xs, y, Zs, status, ws = solve(qubo; kwargs...)
             @test status == expected_status
             @test !iszero(Zs[1]) # Z is always computed at the end
@@ -353,22 +264,28 @@ end
         A, b, C, m = qubo.As_vec[1], qubo.b, qubo.Cs[1], qubo.m
         eqs, ineqs = 1:n, (n + 1):m
 
-        point = AugmentedMixing.Point{Float64}([n], [k], m, mu)
+        point = AugmentedMixing.starting_point(qubo, k, mu, nothing)
         point.y .= [randn(n); rand(m - n)]
-        point.AX .= A * vec(point.Xs[1])
-        point.CX = dot(C, point.Xs[1])
-        data = AugmentedMixing.Data{Float64,typeof(A),typeof(C)}(qubo, k)
+        data = [AugmentedMixing.BlockData(qubo, 1, k)]
 
         y = copy(point.y)
         V = copy(point.Vs[1])
         vi_old = V[:, i]
+
+        # entries that update_column! saves before it calls f_and_g!
+        column = data[1].columns[i]
+        data[1].vi_old .= vi_old
+        column.b_minus_AX .= (b - point.AX)[column.my_indices]
+        column.y .= point.y[column.my_indices]
 
         # formula of the paper
         function augmented_lagrangian(vi)
             V[:, i] .= vi
             X = V' * V
             r = b - A * vec(X)
-            return dot(C, X) + dot(y[eqs], r[eqs]) + mu / 2 * norm(r[eqs])^2 +
+            return dot(C, X) +
+                   dot(y[eqs], r[eqs]) +
+                   mu / 2 * norm(r[eqs])^2 +
                    norm(max.(y[ineqs] + mu * r[ineqs], 0))^2 / (2 * mu) -
                    norm(y[ineqs])^2 / (2 * mu)
         end
@@ -376,7 +293,7 @@ end
         # implementation
         function subproblem(vi)
             grad = zeros(k)
-            value = AugmentedMixing.f_and_g!(grad, vi, 1, i, qubo, point, vi_old, data)
+            value = AugmentedMixing.f_and_g!(grad, vi, 1, i, qubo, point, data)
             return value, grad
         end
 
@@ -406,21 +323,39 @@ end
 
     @testset "invalid input" begin
         A = [sparse([1], [1], [1.0], 2, 2), sparse([2], [2], [1.0], 2, 2)]
+        E12 = sparse([1], [2], [1.0], 2, 2)
         b = ones(2)
         C = [0.0 1; 1 0]
-        @test_throws AssertionError SdpData(A, b, [0.0 1; 0 0], 3) # C not symmetric
-        @test_throws AssertionError SdpData(A, ones(3), C, 3) # wrong length of b
-        @test_throws AssertionError SdpData(A, b, ones(3, 3), 3) # wrong size of C
-        @test_throws AssertionError SdpData(A, b, C, 4) # wrong index_ineq_start
-        @test_throws AssertionError solve(SdpData(A, b, C, 3); tol=0.0)
+        @test_throws ArgumentError SdpData(A, b, [0.0 1; 0 0], 3) # C not symmetric
+        @test_throws ArgumentError SdpData([E12, E12], b, C, 3) # A not symmetric
+        @test_throws ArgumentError SdpData([1.0 0 0 0; 0 1 0 0], b, C, 3) # A not symmetric
+        @test_throws DimensionMismatch SdpData(A, ones(3), C, 3) # wrong length of b
+        @test_throws DimensionMismatch SdpData(A, b, ones(3, 3), 3) # wrong size of C
+        @test_throws ArgumentError SdpData(A, [1.0, NaN], C, 3) # b not finite
+        @test_throws ArgumentError SdpData(A, b, C, 4) # wrong index_ineq_start
+        @test_throws ArgumentError solve(SdpData(A, b, C, 3); tol=0.0)
+        @test_throws ArgumentError solve(SdpData(A, b, C, 3); p=0.0)
+        warm_start = solve(SdpData(A, b, C, 3); max_iters=1)[5]
+        @test_throws DimensionMismatch solve(qubo; warm_start)
     end
 
     @testset "coefficient range of zero data" begin
         for type in (Matrix, sparse)
             sdp = SdpData([type(zeros(2, 2))], [0.0], type(zeros(2, 2)), 2)
-            for data in (sdp.As, sdp.b, sdp.Cs)
+            for data in (sdp.As_vec, [sdp.b], sdp.Cs)
                 @test AugmentedMixing.coefficient_range(data) == (0, 0)
             end
+        end
+    end
+
+    @testset "random starting points" begin
+        # SDP of the README example
+        As = [sparse([i], [i], [1.0], 5, 5) for i in 1:5]
+        C = [-3.0 1 1 0 1; 1 -2 1 0 0; 1 1 -3 1 0; 0 0 1 -1 0; 1 0 0 0 -1]
+        sdp = SdpData(As, ones(5), C, 6)
+        for seed in 1:300
+            Random.seed!(seed)
+            @test solve(sdp)[4] == :tol
         end
     end
 end

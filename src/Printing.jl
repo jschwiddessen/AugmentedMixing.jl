@@ -1,9 +1,51 @@
 # Terminal output
 
+function print_dashed_line()
+    println("-"^174)
+    return nothing
+end
+
+function print_coefficient_ranges(sdp::SdpData)
+    for (name, arrays) in (("A", sdp.As_vec), ("b", [sdp.b]), ("C", sdp.Cs))
+        min_val, max_val = coefficient_range(arrays)
+        @printf "%s range: [%.0e, %.0e]\n" name min_val max_val
+    end
+    return nothing
+end
+
+# smallest and largest absolute value of all nonzero entries
+function coefficient_range(arrays::Vector{<:AbstractArray{T}}) where {T<:Real}
+    min_val, max_val = typemax(T), zero(T)
+    for A in arrays
+        for x in (issparse(A) ? nonzeros(A) : A)
+            ax = abs(x)
+            min_val = ifelse(zero(T) < ax < min_val, ax, min_val)
+            max_val = ifelse(ax > max_val, ax, max_val)
+        end
+    end
+    return min(min_val, max_val), max_val
+end
+
+function print_sdp_info(sdp::SdpData, k::Int)
+    (; As_vec, m, ns, index_ineq_start) = sdp
+    matrix_type::String = all(issparse, As_vec) ? "sparse" : "dense"
+    num_nnz::Int = sum(count(!iszero, A) for A in As_vec)
+    @printf "\nThis is a %s SDP with %d nonzeros in A.\n" matrix_type num_nnz
+    @printf "Density of A: %g %%\n\n" 100 * num_nnz / (m * sum(abs2, ns))
+    println("n = ", sum(ns))
+    if length(ns) > 1
+        println("With block sizes $ns.")
+    end
+    println("m = ", m)
+    println("equality constraints: ", index_ineq_start - 1)
+    println("inequality constraints: ", m - index_ineq_start + 1)
+    println("k = ", k)
+    return nothing
+end
+
 function print_header()
     print_dashed_line()
     @printf(
-        stdout,
         "|%7s %9s|%19s %19s|%7s %7s %7s %7s %7s|%7s|%10s %7s %6s|%8s|%7s %7s %7s %7s|\n",
         "iter",
         "secs",
@@ -24,89 +66,42 @@ function print_header()
         "sum",
         "ratio"
     )
-    return print_dashed_line()
+    print_dashed_line()
+    return nothing
 end
 
 function print_update(
-    iter::Int64,
+    iter::Int,
     secs::Float64,
-    primal_obj::T,
-    dual_obj::T,
-    gap::T,
-    pinf::T,
-    dinf::T,
-    compl::T,
-    compl_not_psd_abs::T,
+    errors::NamedTuple,
+    scale_obj::T,
     point::Point{T},
-    done::Bool,
-    total_sum_evals::Int64,
-    last_iter_evals::Vector{Int64},
-    last_max_evals::Vector{Int64},
-    norm_p_res::T,
-    norm_d_res::T,
-    use_double_sweep::Bool,
-) where {T<:AbstractFloat}
-    @assert iter >= 0
-    @assert secs >= 0
-    @assert gap >= 0
-    @assert pinf >= 0
-    @assert dinf >= 0
-    @assert compl >= 0
-    @assert compl_not_psd_abs >= 0
-    @assert point.mu > 0
-    @assert total_sum_evals >= 0
-    @assert minimum(last_iter_evals) >= 0
-    @assert length(last_iter_evals) == length(last_max_evals)
-    @assert minimum(last_max_evals) >= 0
-
-    n::Int64 = sum(size(V, 2) for V in point.Vs)
-    avg_evals::Float64 = compute_avg_evals(
-        use_double_sweep ? 2 * n : n, iter, last_iter_evals
+    total_evals::Int,
+    avg_evals::Float64,
+    max_evals::Int,
+    norm_p_rat::T,
+    norm_d_rat::T,
+) where {T}
+    @printf(
+        "|%7d %9.1f|%19.12e %19.12e|%7.1e %7.1e %7.1e %7.1e %7.1e|%7.1e|%10d %7.1f %6d|%8d|%7.1e %7.1e %7.1e %7.1e|\n",
+        iter,
+        secs,
+        errors.primal_obj * scale_obj,
+        errors.dual_obj * scale_obj,
+        errors.gap,
+        errors.pinf,
+        errors.dinf,
+        errors.compl,
+        errors.compl_not_psd_abs,
+        point.mu,
+        total_evals,
+        avg_evals,
+        max_evals,
+        count(!iszero, point.y),
+        norm_p_rat,
+        norm_d_rat,
+        norm_p_rat + norm_d_rat,
+        norm_p_rat / norm_d_rat
     )
-
-    if (iter <= length(last_iter_evals) || mod(iter, length(last_iter_evals)) == 0 || done)
-        @printf(
-            stdout,
-            "|%7d %9.1f|%19.12e %19.12e|%7.1e %7.1e %7.1e %7.1e %7.1e|%7.1e|%10d %7.1f %6d|%8d|%7.1e %7.1e %7.1e %7.1e|\n",
-            iter,
-            secs,
-            primal_obj,
-            dual_obj,
-            gap,
-            pinf,
-            dinf,
-            compl,
-            compl_not_psd_abs,
-            point.mu,
-            total_sum_evals,
-            avg_evals,
-            maximum(last_max_evals),
-            count(!iszero, point.y),
-            norm_p_res,
-            norm_d_res,
-            norm_p_res + norm_d_res,
-            norm_p_res / norm_d_res
-        )
-    end
-
-end
-
-function print_dashed_line()
-    return print(
-        "------------------------------------------------------------------------------------------------------------------------------------------------------------------------------\n",
-    )
-end
-
-function compute_avg_evals(n::Int64, iter::Int64, last_iter_evals::Vector{Int64})
-    @assert n >= 1
-    @assert iter >= 0
-    @assert length(last_iter_evals) >= 1
-    @assert minimum(last_iter_evals) >= 0
-    avg_evals::Float64 = 0.0 # for iter == 0
-    if 1 <= iter && iter <= length(last_iter_evals) - 1
-        avg_evals = 1.0 * sum(last_iter_evals) / n / iter
-    else
-        avg_evals = 1.0 * sum(last_iter_evals) / n / length(last_iter_evals)
-    end
-    return avg_evals
+    return nothing
 end
