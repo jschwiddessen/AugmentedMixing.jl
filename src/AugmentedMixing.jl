@@ -19,6 +19,7 @@ module AugmentedMixing
 
 using LinearAlgebra, Optim, Printf, SparseArrays
 using Optim: NLSolversBase
+using PrecompileTools: @compile_workload
 using Random: shuffle!
 import GenericLinearAlgebra # provides eigen() for extended precision types, e.g., Double64 and BigFloat
 
@@ -721,6 +722,20 @@ function compute_Z!(
     dinf::T = max_diff / (one(T) + maximum(norm.(sdp.Cs, Inf)))
     compl::T = abs(dot(point.Xs, Zs)) / (one(T) + abs(primal_obj) + abs(dual_obj))
     return dinf, compl
+end
+
+# solve a small SDP during precompilation such that the first call of augmented_mixing is fast
+@compile_workload begin
+    n = 5
+    diagonal = [sparse([i], [i], [1.0], n, n) for i in 1:n]
+    others = [sparse([i, j], [j, i], [0.5, 0.5], n, n) for i in 1:n for j in 1:(i - 1)]
+    b = [ones(n); fill(-0.4, length(others))]
+    dense_C = [Float64((i * j) % n - 2) for i in 1:n, j in 1:n]
+    redirect_stdout(devnull) do
+        for C in (dense_C, sparse(dense_C))
+            augmented_mixing(SdpData([diagonal; others], b, C, n + 1); max_iters=1000)
+        end
+    end
 end
 
 end # module
