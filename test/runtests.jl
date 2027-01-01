@@ -366,16 +366,17 @@ end
 
         point = AugmentedMixing.starting_point(qubo, k, mu, nothing)
         point.y .= [randn(n); rand(m - n)]
-        data = AugmentedMixing.Data(qubo, k)
-
-        # entries that update_column! saves before it calls f_and_g!
-        my_indices = data.my_indicess[1][i]
-        data.b_minus_AXs[1][i] .= (b - point.AX)[my_indices]
-        data.ys[1][i] .= point.y[my_indices]
+        data = [AugmentedMixing.BlockData(qubo, 1, k)]
 
         y = copy(point.y)
         V = copy(point.Vs[1])
         vi_old = V[:, i]
+
+        # entries that update_column! saves before it calls f_and_g!
+        column = data[1].columns[i]
+        data[1].vi_old .= vi_old
+        column.b_minus_AX .= (b - point.AX)[column.my_indices]
+        column.y .= point.y[column.my_indices]
 
         # formula of the paper
         function augmented_lagrangian(vi)
@@ -390,7 +391,7 @@ end
         # implementation
         function subproblem(vi)
             grad = zeros(k)
-            value = AugmentedMixing.f_and_g!(grad, vi, 1, i, qubo, point, vi_old, data)
+            value = AugmentedMixing.f_and_g!(grad, vi, 1, i, qubo, point, data)
             return value, grad
         end
 
