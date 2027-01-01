@@ -117,6 +117,14 @@ function SdpData(sdp::SdpData, T_new::Type{<:AbstractFloat})
     )
 end
 
+# position of entry (i, j) in a vectorized (n x n)-matrix
+function vecInd(n::Int, i::Int, j::Int)
+    @assert n >= 1
+    @assert 1 <= i && i <= n
+    @assert 1 <= j && j <= n
+    return i + n * (j - 1)
+end
+
 # build the matrix whose rows are the vectorized matrices A[1], A[2], ...
 function vectorize(A::Vector{<:DenseOrSparse{T}}) where {T}
     if !issparse(A[1])
