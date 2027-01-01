@@ -401,14 +401,7 @@ function augmented_mixing(
         print_coefficient_ranges(sdp)
     end
 
-    (;
-        As_vec::Vector{M},
-        b::Vector{T},
-        Cs::Vector{M2},
-        m::Int,
-        ns::Vector{Int},
-        index_ineq_start::Int,
-    ) = sdp
+    (; m::Int, ns::Vector{Int}, index_ineq_start::Int) = sdp
 
     k::Int = barvinok_pataki_bound(sdp)
     print_sdp_info(sdp, k)
@@ -450,9 +443,10 @@ function augmented_mixing(
         zero(T), # norm_d_rat
     )
 
-    status_code = :in_progress # will be :tol, :time, or :iter on termination
+    status::Symbol = :in_progress # will be :tol, :time, or :iter on termination
 
-    pairs_list = [(i, n) for i in eachindex(ns) for n in 1:ns[i]]
+    # all pairs (b, i) where b is a block and i is a column of this block
+    columns::Vector{Tuple{Int,Int}} = [(b, i) for b in eachindex(ns) for i in 1:ns[b]]
 
     while true
         iter += 1
@@ -462,35 +456,23 @@ function augmented_mixing(
 
         AX_old .= point.AX # needed for computing d_rat
 
+        if shuffling
+            shuffle!(columns)
+        end
+        sweep::Vector{Tuple{Int,Int}} = double_sweep ? [columns; reverse(columns)] : columns
+
         iter_evals::Int = 0
         max_iter_evals::Int = 0
-
-        if shuffling
-            shuffle!(pairs_list)
-        end
-
-        for (b, i) in pairs_list
+        for (b, i) in sweep
             evals::Int = update_column!(point, sdp, b, i, data, delta, epsilon, max_evals)
-            total_sum_evals += evals
             iter_evals += evals
             max_iter_evals = max(max_iter_evals, evals)
         end
+        total_sum_evals += iter_evals
+        last_iter_evals[mod1(iter, length(last_iter_evals))] = iter_evals
+        last_max_evals[mod1(iter, length(last_max_evals))] = max_iter_evals
 
-        if double_sweep
-            for (b, i) in reverse(pairs_list)
-                evals::Int = update_column!(
-                    point, sdp, b, i, data, delta, epsilon, max_evals
-                )
-                total_sum_evals += evals
-                iter_evals += evals
-                max_iter_evals = max(max_iter_evals, evals)
-            end
-        end
-
-        last_iter_evals[iter % length(last_iter_evals) + 1] = iter_evals
-        last_max_evals[iter % length(last_max_evals) + 1] = max_iter_evals
-
-        # point.X always is up-to-date, i.e., we have point.X = point.V' * point.V
+        # point.Xs always is up-to-date: point.Xs[b] = point.Vs[b]' * point.Vs[b] for all b
         # however, rounding errors might accumulate in point.CX and point.AX
         compute_CX_and_AX!(point, sdp)
 
@@ -498,28 +480,22 @@ function augmented_mixing(
         # we do not compute Z after every iteration as this is quite expensive
         max_error::T = max(errors.gap, errors.pinf, errors.compl_not_psd_abs)
         if iter % iters_Z == 0 && max_error < tol
-            compute_S!.(Ss, Cs, As_vec, Ref(point.y))
             errors = compute_Z!(Zs, Ss, sdp, point, errors)
         end
 
-        success::Bool = max(errors.gap, errors.pinf, errors.dinf, errors.compl) < tol
-        time_limit_reached::Bool = time() - tstart >= time_limit
-        max_iters_reached::Bool = iter >= max_iters
-        done::Bool = success || time_limit_reached || max_iters_reached
-        if max_iters_reached
-            status_code = :iter
+        if max(errors.gap, errors.pinf, errors.dinf, errors.compl) < tol
+            status = :tol
+        elseif time() - tstart >= time_limit
+            status = :time
+        elseif iter >= max_iters
+            status = :iter
         end
-        if time_limit_reached
-            status_code = :time
-        end
-        if success
-            status_code = :tol
-        end
+        done::Bool = status != :in_progress
 
-        p_rat .= b .- point.AX
+        p_rat .= sdp.b .- point.AX
         d_rat .= point.mu .* (point.AX .- AX_old)
 
-        for ineq in (sdp.index_ineq_start):m
+        for ineq in index_ineq_start:m
             if p_rat[ineq] < zero(T) && point.y[ineq] == zero(T)
                 p_rat[ineq] = zero(T)
                 d_rat[ineq] = zero(T)
@@ -533,7 +509,6 @@ function augmented_mixing(
             print_header()
         end
         if iter <= 10 || iter % 10 == 0 || done
-            num_updates::Int = double_sweep ? 2 * sum(ns) : sum(ns)
             print_update(
                 iter,
                 time() - tstart,
@@ -541,7 +516,7 @@ function augmented_mixing(
                 scale_obj,
                 point,
                 total_sum_evals,
-                sum(last_iter_evals) / num_updates / min(iter, length(last_iter_evals)),
+                sum(last_iter_evals) / length(sweep) / min(iter, length(last_iter_evals)),
                 maximum(last_max_evals),
                 norm_p_rat,
                 norm_d_rat,
@@ -549,17 +524,16 @@ function augmented_mixing(
         end
 
         if done
-            if status_code == :time || status_code == :iter
+            if status != :tol
                 # compute Z to get the best possible return triple (X, y, Z)
-                compute_S!.(Ss, Cs, As_vec, Ref(point.y))
                 compute_Z!(Zs, Ss, sdp, point, errors)
             end
             break
         end
 
         # update dual variables
-        point.y .+= p .* point.mu .* (b .- point.AX)
-        for ineq in (sdp.index_ineq_start):m
+        point.y .+= p .* point.mu .* (sdp.b .- point.AX)
+        for ineq in index_ineq_start:m
             point.y[ineq] = max(zero(T), point.y[ineq])
         end
 
@@ -570,13 +544,8 @@ function augmented_mixing(
         elseif ratio > rat_max
             point.mu *= tau
         end
-
-        @assert point.mu > 0
-        point.mu = max(point.mu, T(1e-8))
-        point.mu = min(point.mu, T(1e8))
+        point.mu = clamp(point.mu, T(1e-8), T(1e8))
     end
-
-    @assert status_code in [:tol, :time, :iter]
 
     print_dashed_line()
 
@@ -586,7 +555,7 @@ function augmented_mixing(
     Zs .*= scale_C
 
     new_warm_start::WarmStart{T} = WarmStart(point.mu, point.Vs, point.y)
-    return Xs, y, Zs, status_code, new_warm_start
+    return Xs, y, Zs, status, new_warm_start
 end
 
 # compute the objective values and all errors for which we do not need Z; dinf and compl are
@@ -608,15 +577,8 @@ function compute_errors(sdp::SdpData{T}, point::Point{T}) where {T}
     return (; primal_obj, dual_obj, gap, pinf, dinf, compl, compl_not_psd_abs)
 end
 
-# compute S = C - A^T(y)
-function compute_S!(S::Matrix{T}, C, A, y::Vector{T}) where {T<:AbstractFloat}
-    S .= C
-    mul!(vec(S), transpose(A), y, -one(T), one(T))
-    return nothing
-end
-
-# compute the projections Z of S = C - A^T(y) onto the cone of psd matrices; Ss is
-# overwritten; returns the errors including dinf and compl
+# compute the projections Z of S = C - A^T(y) onto the cone of psd matrices; returns all
+# errors including dinf and compl
 function compute_Z!(
     Zs::Vector{Matrix{T}},
     Ss::Vector{Matrix{T}},
@@ -625,21 +587,26 @@ function compute_Z!(
     errors::NamedTuple,
 ) where {T}
     max_diff::T = zero(T)
-    for (Z, S) in zip(Zs, Ss)
-        F = eigen!(Symmetric(S))
-
+    for (Z, S, C, A) in zip(Zs, Ss, sdp.Cs, sdp.As_vec)
+        S .= C
+        mul!(vec(S), transpose(A), point.y, -one(T), one(T))
+        values::Vector{T}, vectors::Matrix{T} = eigen!(Symmetric(S))
+        Z .= psd_projection(values, vectors)
         # to avoid cancellation, we compute Z - S directly instead of subtracting S from Z
-        for (matrix, values) in ((Z, F.values), (S, .-F.values))
-            W::Matrix{T} = F.vectors .* transpose(sqrt.(max.(values, zero(T))))
-            matrix .= Symmetric(W * transpose(W))
-        end
-        max_diff = max(max_diff, norm(S, Inf))
+        max_diff = max(max_diff, norm(psd_projection(-values, vectors), Inf))
     end
 
     (; primal_obj, dual_obj) = errors
     dinf::T = max_diff / (one(T) + maximum(norm.(sdp.Cs, Inf)))
     compl::T = abs(dot(point.Xs, Zs)) / (one(T) + abs(primal_obj) + abs(dual_obj))
     return merge(errors, (; dinf, compl))
+end
+
+# project the symmetric matrix with these eigenvalues and eigenvectors onto the cone of psd
+# matrices
+function psd_projection(values::Vector{T}, vectors::Matrix{T}) where {T}
+    W::Matrix{T} = vectors .* transpose(sqrt.(max.(values, zero(T))))
+    return Symmetric(W * transpose(W))
 end
 
 # solve a small SDP during precompilation such that the first call of augmented_mixing is fast

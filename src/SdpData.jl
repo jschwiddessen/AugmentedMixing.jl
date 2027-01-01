@@ -135,6 +135,8 @@ function vectorize(A::Vector{<:DenseOrSparse{T}}) where {T}
     return sparse(I, J, V, length(A), length(A[1]))
 end
 
+one_if_zero(x::AbstractFloat) = iszero(x) ? one(x) : x
+
 function scale_sdp(sdp::SdpData{T,M,M2}, use_scaling::Bool) where {T,M,M2}
     tstart::Float64 = time()
 
@@ -155,40 +157,26 @@ function scale_sdp(sdp::SdpData{T,M,M2}, use_scaling::Bool) where {T,M,M2}
     if use_scaling
         # scale each constraint separately
         scale_constraints .= sqrt.(vec(sum(sum(abs2, A; dims=2) for A in As_vec)))
-        replace!(scale_constraints, zero(T) => one(T))
+        scale_constraints .= one_if_zero.(scale_constraints)
         b ./= scale_constraints
         for A in As_vec
             ldiv!(Diagonal(scale_constraints), A)
         end
 
-        scale_A = maximum(sqrt(maximum(sum(abs2, A; dims=2))) for A in As_vec)
-        scale_b = norm(b)
-        scale_C = norm(norm.(Cs))
-        if iszero(scale_A)
-            scale_A = one(T)
+        scale_A = one_if_zero(maximum(sqrt(maximum(sum(abs2, A; dims=2))) for A in As_vec))
+        scale_b = one_if_zero(norm(b))
+        scale_C = one_if_zero(norm(norm.(Cs)))
+        for A in As_vec
+            A ./= scale_A
         end
-        if iszero(scale_b)
-            scale_b = one(T)
-        end
-        if iszero(scale_C)
-            scale_C = one(T)
-        end
-
-        As_vec ./= scale_A
         b ./= scale_b
-        Cs ./= scale_C
-    end
+        for C in Cs
+            C ./= scale_C
+        end
 
-    @assert length(scale_constraints) == sdp.m
-    @assert minimum(scale_constraints) > zero(T)
-    @assert scale_A > zero(T)
-    @assert scale_b > zero(T)
-    @assert scale_C > zero(T)
-
-    time_scaling::Float64 = time() - tstart
-
-    if use_scaling
-        @printf "\nCreating the scaled SDP took %.2f seconds\n" time_scaling
+        @assert minimum(scale_constraints) > 0
+        @assert min(scale_A, scale_b, scale_C) > 0
+        @printf "\nCreating the scaled SDP took %.2f seconds\n" time() - tstart
     end
 
     scaled_sdp = SdpData(As_vec, b, Cs, sdp.index_ineq_start)
