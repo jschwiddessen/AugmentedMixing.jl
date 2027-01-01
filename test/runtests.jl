@@ -438,7 +438,7 @@ end
     @testset "coefficient range of zero data" begin
         for type in (Matrix, sparse)
             sdp = SdpData([type(zeros(2, 2))], [0.0], type(zeros(2, 2)), 2)
-            for data in (sdp.As_vec, sdp.b, sdp.Cs)
+            for data in (sdp.As_vec, [sdp.b], sdp.Cs)
                 @test AugmentedMixing.coefficient_range(data) == (0, 0)
             end
         end

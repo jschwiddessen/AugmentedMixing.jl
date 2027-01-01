@@ -390,14 +390,14 @@ function augmented_mixing(
     tstart::Float64 = time()
 
     print_dashed_line()
-    @printf "coefficient ranges of original SDP:\n"
+    println("coefficient ranges of original SDP:")
     print_coefficient_ranges(original_sdp)
 
     sdp::SdpData{T,M,M2}, scale_constraints::Vector{T}, scale_A::T, scale_b::T, scale_C::T = scale_sdp(
         original_sdp, scaling
     ) # we work with this SDP internally
     if scaling
-        @printf "\ncoefficient ranges after scaling:\n"
+        println("\ncoefficient ranges after scaling:")
         print_coefficient_ranges(sdp)
     end
 
@@ -410,31 +410,14 @@ function augmented_mixing(
         index_ineq_start::Int,
     ) = sdp
 
-    if M == Matrix{T}
-        num_nnz::Int = sum(count(!iszero, A) for A in As_vec)
-        @printf "\nThis is a dense SDP with %d nonzeros in A.\n" num_nnz
-        @printf "Density of A: %g %%\n\n" 100.0 * num_nnz / (m * sum(n * n for n in ns))
-    else
-        num_nnz = sum(count(!iszero, A) for A in As_vec)
-        @printf "\nThis is a sparse SDP with %d nonzeros in A.\n" num_nnz
-        @printf "Density of A: %g %%\n\n" 100.0 * num_nnz / (m * sum(n * n for n in ns))
-    end
-
-    @printf "n = %d\n" sum(ns)
-    if length(ns) > 1
-        println("With block sizes $ns.")
-    end
-    @printf "m = %d\n" m
-    @printf "equality constraints: %d\n" index_ineq_start - 1
-    @printf "inequality constraints: %d\n" m - index_ineq_start + 1
     k::Int = barvinok_pataki_bound(sdp)
-    @printf "k = %d\n" k
+    print_sdp_info(sdp, k)
 
     point::Point{T} = starting_point(sdp, k, mu_start, warm_start)
 
     tstart_data::Float64 = time()
     data::Vector{BlockData{T,M}} = [BlockData(sdp, b, k) for b in eachindex(ns)]
-    time_data = time() - tstart_data
+    time_data::Float64 = time() - tstart_data
     @printf "\nCreating \"data\" took %.2f seconds\n\n" time_data
 
     Ss::Vector{Matrix{T}} = [zeros(T, n, n) for n in ns] # C - A^T(y)
@@ -449,28 +432,22 @@ function augmented_mixing(
     last_iter_evals::Vector{Int} = zeros(Int, 10)
     last_max_evals::Vector{Int} = zeros(Int, length(last_iter_evals))
 
+    # factor between the objective values of the scaled SDP and the original SDP
+    scale_obj::T = scale_b * scale_C / scale_A
+
     print_header()
-    primal_obj, dual_obj, gap, pinf, compl_not_psd_abs = compute_errors(sdp, point)
-    primal_obj *= scale_b * scale_C / scale_A
-    dual_obj *= scale_b * scale_C / scale_A
+    errors = compute_errors(sdp, point)
     print_update(
         iter,
         time() - tstart,
-        primal_obj,
-        dual_obj,
-        gap,
-        pinf,
-        typemax(T), # dinf
-        typemax(T), # compl
-        compl_not_psd_abs,
+        errors,
+        scale_obj,
         point,
-        false,
         total_sum_evals,
-        last_iter_evals,
-        last_max_evals,
-        zero(T), # p_rat
-        zero(T), # d_rat
-        false, # double_sweep
+        0.0, # avg_evals
+        0, # max_evals
+        zero(T), # norm_p_rat
+        zero(T), # norm_d_rat
     )
 
     status_code = :in_progress # will be :tol, :time, or :iter on termination
@@ -517,16 +494,15 @@ function augmented_mixing(
         # however, rounding errors might accumulate in point.CX and point.AX
         compute_CX_and_AX!(point, sdp)
 
-        primal_obj, dual_obj, gap, pinf, compl_not_psd_abs = compute_errors(sdp, point)
-        dinf::T = typemax(T)
-        compl::T = typemax(T)
+        errors = compute_errors(sdp, point)
         # we do not compute Z after every iteration as this is quite expensive
-        if iter % iters_Z == 0 && max(gap, pinf, compl_not_psd_abs) < tol
+        max_error::T = max(errors.gap, errors.pinf, errors.compl_not_psd_abs)
+        if iter % iters_Z == 0 && max_error < tol
             compute_S!.(Ss, Cs, As_vec, Ref(point.y))
-            dinf, compl = compute_Z!(Zs, Ss, sdp, point)
+            errors = compute_Z!(Zs, Ss, sdp, point, errors)
         end
 
-        success::Bool = pinf < tol && gap < tol && dinf < tol && compl < tol
+        success::Bool = max(errors.gap, errors.pinf, errors.dinf, errors.compl) < tol
         time_limit_reached::Bool = time() - tstart >= time_limit
         max_iters_reached::Bool = iter >= max_iters
         done::Bool = success || time_limit_reached || max_iters_reached
@@ -538,10 +514,6 @@ function augmented_mixing(
         end
         if success
             status_code = :tol
-        end
-
-        if iter % (15 * length(last_iter_evals)) == 0
-            print_header()
         end
 
         p_rat .= b .- point.AX
@@ -557,33 +529,30 @@ function augmented_mixing(
         norm_p_rat::T = norm(p_rat)
         norm_d_rat::T = norm(d_rat)
 
-        primal_obj *= scale_b * scale_C / scale_A
-        dual_obj *= scale_b * scale_C / scale_A
-        print_update(
-            iter,
-            time() - tstart,
-            primal_obj,
-            dual_obj,
-            gap,
-            pinf,
-            dinf,
-            compl,
-            compl_not_psd_abs,
-            point,
-            done,
-            total_sum_evals,
-            last_iter_evals,
-            last_max_evals,
-            norm_p_rat,
-            norm_d_rat,
-            double_sweep,
-        )
+        if iter % 150 == 0
+            print_header()
+        end
+        if iter <= 10 || iter % 10 == 0 || done
+            num_updates::Int = double_sweep ? 2 * sum(ns) : sum(ns)
+            print_update(
+                iter,
+                time() - tstart,
+                errors,
+                scale_obj,
+                point,
+                total_sum_evals,
+                sum(last_iter_evals) / num_updates / min(iter, length(last_iter_evals)),
+                maximum(last_max_evals),
+                norm_p_rat,
+                norm_d_rat,
+            )
+        end
 
         if done
             if status_code == :time || status_code == :iter
                 # compute Z to get the best possible return triple (X, y, Z)
                 compute_S!.(Ss, Cs, As_vec, Ref(point.y))
-                compute_Z!(Zs, Ss, sdp, point)
+                compute_Z!(Zs, Ss, sdp, point, errors)
             end
             break
         end
@@ -620,7 +589,8 @@ function augmented_mixing(
     return Xs, y, Zs, status_code, new_warm_start
 end
 
-# compute the objective values and all errors for which we do not need Z
+# compute the objective values and all errors for which we do not need Z; dinf and compl are
+# computed in compute_Z!
 function compute_errors(sdp::SdpData{T}, point::Point{T}) where {T}
     primal_obj::T = point.CX
     dual_obj::T = dot(sdp.b, point.y)
@@ -632,7 +602,10 @@ function compute_errors(sdp::SdpData{T}, point::Point{T}) where {T}
     denominator::T = one(T) + abs(primal_obj) + abs(dual_obj)
     gap::T = abs(primal_obj - dual_obj) / denominator
     compl_not_psd_abs::T = abs(primal_obj - dot(point.AX, point.y)) / denominator # <X, C - A^T(y)>
-    return primal_obj, dual_obj, gap, pinf, compl_not_psd_abs
+    @assert !isnan(gap) && !isnan(pinf) && !isnan(compl_not_psd_abs)
+    dinf::T = typemax(T)
+    compl::T = typemax(T)
+    return (; primal_obj, dual_obj, gap, pinf, dinf, compl, compl_not_psd_abs)
 end
 
 # compute S = C - A^T(y)
@@ -643,9 +616,13 @@ function compute_S!(S::Matrix{T}, C, A, y::Vector{T}) where {T<:AbstractFloat}
 end
 
 # compute the projections Z of S = C - A^T(y) onto the cone of psd matrices; Ss is
-# overwritten
+# overwritten; returns the errors including dinf and compl
 function compute_Z!(
-    Zs::Vector{Matrix{T}}, Ss::Vector{Matrix{T}}, sdp::SdpData{T}, point::Point{T}
+    Zs::Vector{Matrix{T}},
+    Ss::Vector{Matrix{T}},
+    sdp::SdpData{T},
+    point::Point{T},
+    errors::NamedTuple,
 ) where {T}
     max_diff::T = zero(T)
     for (Z, S) in zip(Zs, Ss)
@@ -659,10 +636,10 @@ function compute_Z!(
         max_diff = max(max_diff, norm(S, Inf))
     end
 
-    primal_obj, dual_obj, _ = compute_errors(sdp, point)
+    (; primal_obj, dual_obj) = errors
     dinf::T = max_diff / (one(T) + maximum(norm.(sdp.Cs, Inf)))
     compl::T = abs(dot(point.Xs, Zs)) / (one(T) + abs(primal_obj) + abs(dual_obj))
-    return dinf, compl
+    return merge(errors, (; dinf, compl))
 end
 
 # solve a small SDP during precompilation such that the first call of augmented_mixing is fast

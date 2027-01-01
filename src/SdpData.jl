@@ -194,28 +194,3 @@ function scale_sdp(sdp::SdpData{T,M,M2}, use_scaling::Bool) where {T,M,M2}
     scaled_sdp = SdpData(As_vec, b, Cs, sdp.index_ineq_start)
     return scaled_sdp, scale_constraints, scale_A, scale_b, scale_C
 end
-
-function print_coefficient_ranges(sdp::SdpData{T}) where {T}
-    min_val::T, max_val::T = coefficient_range(sdp.As_vec)
-    @printf "A range: [%.0e, %.0e]\n" min_val max_val
-    min_val, max_val = coefficient_range(sdp.b)
-    @printf "b range: [%.0e, %.0e]\n" min_val max_val
-    min_val, max_val = coefficient_range(sdp.Cs)
-    @printf "C range: [%.0e, %.0e]\n" min_val max_val
-end
-
-function coefficient_range(b::Vector{<:Real})
-    return coefficient_range([b])
-end
-
-function coefficient_range(arrays::Vector{<:AbstractArray{T}}) where {T<:Real}
-    min_val, max_val = typemax(T), zero(T)
-    for A in arrays
-        for x in (issparse(A) ? nonzeros(A) : A)
-            ax = abs(x)
-            min_val = ifelse(zero(T) < ax < min_val, ax, min_val)
-            max_val = ifelse(ax > max_val, ax, max_val)
-        end
-    end
-    return min(min_val, max_val), max_val
-end
