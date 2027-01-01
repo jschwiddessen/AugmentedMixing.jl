@@ -148,7 +148,6 @@ struct Data{
         M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
         M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
     }
-        As::Vector{Vector{M}} = sdp.As
         As_vec::Vector{M} = sdp.As_vec
         ns::Vector{Int64} = sdp.ns
 
@@ -157,22 +156,9 @@ struct Data{
         minus_Bis::Vector{Vector{M}} = [M[] for _ in ns]
 
         for (b, n) in pairs(ns), i in 1:n
-            A::Vector{M} = As[b]
-            myInd::Vector{Int64} = []
-
             # compute/find "my_indices" for this column
-            for (j, Ai) in pairs(A)
-                if issparse(Ai)
-                    if nnz(view(Ai, :, i)) > 0
-                        push!(myInd, j)
-                    end
-                else
-                    if any(Ai[:, i] .!= zero(T))
-                        push!(myInd, j)
-                    end
-                end
-            end
-            push!(my_indicess[b], myInd)
+            Ai::M = As_vec[b][:, vecInd(n, 1, i):vecInd(n, n, i)]
+            push!(my_indicess[b], findall(!iszero, vec(sum(abs, Ai; dims=2))))
 
             # find the first index corresponding to an inequality for this column
             ineq_starts[b][i] = length(my_indicess[b][i]) + 1 # default: no inequalities
@@ -184,10 +170,7 @@ struct Data{
             end
 
             # create -Bi for this column
-            push!(
-                minus_Bis[b],
-                transpose(-As_vec[b][my_indicess[b][i], vecInd(n, 1, i):vecInd(n, n, i)]),
-            )
+            push!(minus_Bis[b], transpose(-Ai[my_indicess[b][i], :]))
         end
 
         return new{T,M,M2}(
@@ -219,16 +202,6 @@ end
     @assert 1 <= i && i <= n
     @assert 1 <= j && j <= n
     return i + n * (j - 1)
-end
-
-# inverse of vecInd
-@inline function indVec(n::Int64, ij::Int64)
-    @assert 1 <= n && 1 <= ij && ij <= n * n
-    j::Int64 = div(ij - 1, n) + 1
-    i::Int64 = ij - n * (j - 1)
-    @assert 1 <= i && i <= n
-    @assert 1 <= j && j <= n
-    return i, j
 end
 
 # compute d = V^T * (vi - vi_old) and set d_i = (|vi|^2 - |vi_old|^2) / 2

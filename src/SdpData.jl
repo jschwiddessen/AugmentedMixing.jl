@@ -50,7 +50,6 @@ struct SdpData{
     M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
     M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
 }
-    As::Vector{Vector{M}}
     As_vec::Vector{M}
     b::Vector{T}
     Cs::Vector{M2}
@@ -112,7 +111,7 @@ struct SdpData{
                 push!(As_vec, my_A)
             end
         end
-        return new{T,M,M2}(As, As_vec, b, Cs, m, ns, index_ineq_start)
+        return new{T,M,M2}(As_vec, b, Cs, m, ns, index_ineq_start)
     end
 
     function SdpData(
@@ -143,44 +142,13 @@ struct SdpData{
         @assert all((ns[i], ns[i]) == size(Cs[i]) for i in eachindex(ns, Cs))
         @assert all(issymmetric(C) for C in Cs)
 
-        As::Vector{Vector{M}} = []
-        sizehint!(As, length(ns))
-        for i in eachindex(ns)
-            n::Int64 = ns[i]
-            if issparse(As_vec[i])
-                I::Vector{Int64}, J::Vector{Int64}, V::Vector{T} = findnz(As_vec[i])
-                p = sortperm(I)
-                permute!(I, p)
-                permute!(J, p)
-                permute!(V, p)
-                @assert issorted(I)
-
-                A::Vector{M} = []
-                sizehint!(A, m)
-                index::Int64 = 1
-                for j in 1:m
-                    I_A::Vector{Int64} = []
-                    J_A::Vector{Int64} = []
-                    V_A::Vector{T} = []
-                    while (index <= length(I) && I[index] == j)
-                        x, y = indVec(n, J[index])
-                        push!(I_A, x)
-                        push!(J_A, y)
-                        push!(V_A, V[index])
-                        index += 1
-                    end
-                    push!(A, SparseArrays.sparse!(I_A, J_A, V_A, n, n))
-                end
-                push!(As, A)
-            else # dense matrices
-                push!(
-                    As, [reshape(view(As_vec[i], j, :), n, n) for j in 1:size(As_vec[i], 1)]
-                )
-            end
+        # check that all constraint matrices are symmetric
+        for (A, n) in zip(As_vec, ns)
+            transposed_indices::Vector{Int64} = vec(transpose(reshape(1:(n * n), n, n)))
+            @assert A == A[:, transposed_indices]
         end
 
-        @assert all(issymmetric(Ai) for A in As for Ai in A)
-        return new{T,M,M2}(As, As_vec, b, Cs, m, ns, index_ineq_start)
+        return new{T,M,M2}(As_vec, b, Cs, m, ns, index_ineq_start)
     end
 
     function SdpData(
@@ -218,61 +186,43 @@ function scale_sdp(
 }
     tstart::Float64 = time()
 
-    As::Vector{Vector{M}} = map(x -> copy.(x), sdp.As)
-
-    b::Vector{T} = deepcopy(sdp.b)
-    Cs::Vector{M2} = deepcopy(sdp.Cs)
+    As_vec::Vector{M} = copy.(sdp.As_vec)
+    b::Vector{T} = copy(sdp.b)
+    Cs::Vector{M2} = copy.(sdp.Cs)
 
     # drop zeros in sparse matrices
-    for j in 1:(sdp.m)
-        for i in eachindex(As)
-            issparse(As[i][j]) && dropzeros!(As[i][j])
-        end
+    for A in As_vec
+        issparse(A) && dropzeros!(A)
     end
 
     scale_constraints::Vector{T} = ones(T, sdp.m)
+    scale_A::T = one(T)
+    scale_b::T = one(T)
+    scale_C::T = one(T)
 
     if use_scaling
         # scale each constraint separately
-        for i in eachindex(b)
-            scale_constraints[i] = norm([norm(A[i]) for A in As])
-            if iszero(scale_constraints[i])
-                scale_constraints[i] = one(T)
-            end
-            b[i] /= scale_constraints[i]
-            for A in As
-                if issparse(A[i])
-                    A[i].nzval ./= scale_constraints[i]
-                else
-                    A[i] ./= scale_constraints[i]
-                end
-            end
+        scale_constraints .= sqrt.(vec(sum(sum(abs2, A; dims=2) for A in As_vec)))
+        replace!(scale_constraints, zero(T) => one(T))
+        b ./= scale_constraints
+        for A in As_vec
+            ldiv!(Diagonal(scale_constraints), A)
         end
-    end
 
-    scale_A::T = use_scaling ? maximum(norm(Ai) for A in As for Ai in A) : one(T)
-    scale_b::T = use_scaling ? norm(b) : one(T)
-    scale_C::T = use_scaling ? norm([norm(C) for C in Cs]) : one(T)
-    if iszero(scale_A)
-        scale_A = one(T)
-    end
-    if iszero(scale_b)
-        scale_b = one(T)
-    end
-    if iszero(scale_C)
-        scale_C = one(T)
-    end
-
-    if use_scaling
-        for j in 1:(sdp.m)
-            for i in eachindex(As)
-                if issparse(As[i][j])
-                    As[i][j].nzval ./= scale_A
-                else
-                    As[i][j] ./= scale_A
-                end
-            end
+        scale_A = maximum(sqrt(maximum(sum(abs2, A; dims=2))) for A in As_vec)
+        scale_b = norm(b)
+        scale_C = norm(norm.(Cs))
+        if iszero(scale_A)
+            scale_A = one(T)
         end
+        if iszero(scale_b)
+            scale_b = one(T)
+        end
+        if iszero(scale_C)
+            scale_C = one(T)
+        end
+
+        As_vec ./= scale_A
         b ./= scale_b
         Cs ./= scale_C
     end
@@ -289,23 +239,19 @@ function scale_sdp(
         @printf "\nCreating the scaled SDP took %.2f seconds\n" time_scaling
     end
 
-    scaled_sdp = SdpData(As, b, Cs, sdp.index_ineq_start)
+    scaled_sdp = SdpData(As_vec, b, Cs, sdp.index_ineq_start)
     return scaled_sdp, scale_constraints, scale_A, scale_b, scale_C
 end
 
 function print_coefficient_ranges(
     sdp::SdpData{T,M}
 ) where {T<:AbstractFloat,M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}}}
-    min_val::T, max_val::T = coefficient_range(sdp.As)
+    min_val::T, max_val::T = coefficient_range(sdp.As_vec)
     @printf "A range: [%.0e, %.0e]\n" min_val max_val
     min_val, max_val = coefficient_range(sdp.b)
     @printf "b range: [%.0e, %.0e]\n" min_val max_val
     min_val, max_val = coefficient_range(sdp.Cs)
     @printf "C range: [%.0e, %.0e]\n" min_val max_val
-end
-
-function coefficient_range(As::Vector{<:Vector{<:AbstractMatrix}})
-    return coefficient_range(reduce(vcat, As))
 end
 
 function coefficient_range(b::Vector{<:Real})
@@ -317,10 +263,8 @@ function coefficient_range(arrays::Vector{<:AbstractArray{T}}) where {T<:Real}
     for A in arrays
         for x in (issparse(A) ? nonzeros(A) : A)
             ax = abs(x)
-            if ax > zero(T)
-                min_val = min(min_val, ax)
-                max_val = max(max_val, ax)
-            end
+            min_val = ifelse(zero(T) < ax < min_val, ax, min_val)
+            max_val = ifelse(ax > max_val, ax, max_val)
         end
     end
     return min(min_val, max_val), max_val

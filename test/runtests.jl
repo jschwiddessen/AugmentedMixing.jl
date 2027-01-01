@@ -268,7 +268,7 @@ end
                 @test sdp.As_vec == [stack(vec, A; dims=1) for A in As]
 
                 # vectorized constraint matrices lead to the same SDP
-                @test SdpData(sdp.As_vec, b, sdp.Cs, index_ineq_start).As == As
+                @test SdpData(sdp.As_vec, b, sdp.Cs, index_ineq_start).As_vec == sdp.As_vec
 
                 Xs, y, Zs, status, ws = solve(sdp)
                 @test status == :tol
@@ -411,9 +411,12 @@ end
 
     @testset "invalid input" begin
         A = [sparse([1], [1], [1.0], 2, 2), sparse([2], [2], [1.0], 2, 2)]
+        E12 = sparse([1], [2], [1.0], 2, 2)
         b = ones(2)
         C = [0.0 1; 1 0]
         @test_throws AssertionError SdpData(A, b, [0.0 1; 0 0], 3) # C not symmetric
+        @test_throws AssertionError SdpData([E12, E12], b, C, 3) # A not symmetric
+        @test_throws AssertionError SdpData([1.0 0 0 0; 0 1 0 0], b, C, 3) # A not symmetric
         @test_throws AssertionError SdpData(A, ones(3), C, 3) # wrong length of b
         @test_throws AssertionError SdpData(A, b, ones(3, 3), 3) # wrong size of C
         @test_throws AssertionError SdpData(A, b, C, 4) # wrong index_ineq_start
@@ -423,7 +426,7 @@ end
     @testset "coefficient range of zero data" begin
         for type in (Matrix, sparse)
             sdp = SdpData([type(zeros(2, 2))], [0.0], type(zeros(2, 2)), 2)
-            for data in (sdp.As, sdp.b, sdp.Cs)
+            for data in (sdp.As_vec, sdp.b, sdp.Cs)
                 @test AugmentedMixing.coefficient_range(data) == (0, 0)
             end
         end
