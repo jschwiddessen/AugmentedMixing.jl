@@ -49,7 +49,7 @@ struct WarmStart{T<:AbstractFloat}
     y::Vector{T} # dual multipliers
 
     function WarmStart(mu::T, Vs::Vector{Matrix{T}}, y::Vector{T}) where {T<:AbstractFloat}
-        @assert mu > zero(T)
+        mu > 0 || throw(ArgumentError("mu must be positive, got $mu"))
         return new{T}(mu, Vs, y)
     end
 end
@@ -98,13 +98,9 @@ mutable struct Point{T<:AbstractFloat}
             )
 
         else # warm start
-            @assert warm_start.mu > zero(T)
-            @assert length(warm_start.Vs) == length(ns) == length(ks)
-            @assert all(
-                size(warm_start.Vs[b]) == (ks[b], ns[b]) for
-                b in eachindex(warm_start.Vs, ks, ns)
-            )
-            @assert length(warm_start.y) == m
+            if size.(warm_start.Vs) != tuple.(ks, ns) || length(warm_start.y) != m
+                throw(DimensionMismatch("the warm start does not fit to the SDP"))
+            end
 
             # work on copies such that the warm start object of the user is never modified
             Vs = [Matrix{T}(V) for V in warm_start.Vs]
@@ -259,10 +255,6 @@ function update_column!(
     max_evals::Int,
 ) where {T}
     n::Int = sdp.ns[b]
-    @assert 1 <= i && i <= n
-    @assert delta > zero(T)
-    @assert epsilon > zero(T)
-    @assert max_evals > 0
 
     # Save current column vi to perform incremental updates/computations.
     @views data.vi_olds[b] .= point.Vs[b][:, i] # O(k)
@@ -397,16 +389,17 @@ function augmented_mixing(
     rat_min::T=T(0.8),
     rat_max::T=T(1.2),
 ) where {T,M,M2}
-    @assert tol > zero(T)
-    @assert time_limit > 0.0
-    @assert max_iters > 0
-    @assert iters_Z > 0
-    @assert delta > zero(T)
-    @assert epsilon > zero(T)
-    @assert max_evals > 0
-    @assert tau > one(T)
-    @assert rat_min > zero(T)
-    @assert rat_min < rat_max
+    tol > 0 || throw(ArgumentError("tol must be positive, got $tol"))
+    mu_start > 0 || throw(ArgumentError("mu_start must be positive, got $mu_start"))
+    time_limit > 0 || throw(ArgumentError("time_limit must be positive, got $time_limit"))
+    max_iters > 0 || throw(ArgumentError("max_iters must be positive, got $max_iters"))
+    iters_Z > 0 || throw(ArgumentError("iters_Z must be positive, got $iters_Z"))
+    delta > 0 || throw(ArgumentError("delta must be positive, got $delta"))
+    epsilon > 0 || throw(ArgumentError("epsilon must be positive, got $epsilon"))
+    max_evals > 0 || throw(ArgumentError("max_evals must be positive, got $max_evals"))
+    tau > 1 || throw(ArgumentError("tau must be larger than 1, got $tau"))
+    rat_min > 0 || throw(ArgumentError("rat_min must be positive, got $rat_min"))
+    rat_min < rat_max || throw(ArgumentError("rat_min must be smaller than rat_max"))
 
     tstart::Float64 = time()
 
@@ -449,7 +442,6 @@ function augmented_mixing(
     @printf "equality constraints: %d\n" index_ineq_start - 1
     @printf "inequality constraints: %d\n" m - index_ineq_start + 1
     kk::Int = barvinok_pataki_bound(original_sdp)
-    @assert kk > 0
     @printf "k = %d\n" kk
 
     kks::Vector{Int} = [min(n, kk) for n in ns]

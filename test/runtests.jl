@@ -425,13 +425,15 @@ end
         E12 = sparse([1], [2], [1.0], 2, 2)
         b = ones(2)
         C = [0.0 1; 1 0]
-        @test_throws AssertionError SdpData(A, b, [0.0 1; 0 0], 3) # C not symmetric
-        @test_throws AssertionError SdpData([E12, E12], b, C, 3) # A not symmetric
-        @test_throws AssertionError SdpData([1.0 0 0 0; 0 1 0 0], b, C, 3) # A not symmetric
-        @test_throws AssertionError SdpData(A, ones(3), C, 3) # wrong length of b
-        @test_throws AssertionError SdpData(A, b, ones(3, 3), 3) # wrong size of C
-        @test_throws AssertionError SdpData(A, b, C, 4) # wrong index_ineq_start
-        @test_throws AssertionError solve(SdpData(A, b, C, 3); tol=0.0)
+        @test_throws ArgumentError SdpData(A, b, [0.0 1; 0 0], 3) # C not symmetric
+        @test_throws ArgumentError SdpData([E12, E12], b, C, 3) # A not symmetric
+        @test_throws ArgumentError SdpData([1.0 0 0 0; 0 1 0 0], b, C, 3) # A not symmetric
+        @test_throws DimensionMismatch SdpData(A, ones(3), C, 3) # wrong length of b
+        @test_throws DimensionMismatch SdpData(A, b, ones(3, 3), 3) # wrong size of C
+        @test_throws ArgumentError SdpData(A, b, C, 4) # wrong index_ineq_start
+        @test_throws ArgumentError solve(SdpData(A, b, C, 3); tol=0.0)
+        warm_start = solve(SdpData(A, b, C, 3); max_iters=1)[5]
+        @test_throws DimensionMismatch solve(qubo; warm_start)
     end
 
     @testset "coefficient range of zero data" begin

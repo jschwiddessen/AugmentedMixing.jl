@@ -62,17 +62,21 @@ struct SdpData{T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
         m::Int = length(b)
         ns::Vector{Int} = [size(C, 1) for C in Cs]
 
-        @assert length(As_vec) == length(Cs) >= 1
-        @assert all(ns .>= 1)
-        @assert 1 <= index_ineq_start <= m + 1
+        length(As_vec) == length(Cs) >= 1 ||
+            throw(DimensionMismatch("As and Cs must have the same length >= 1"))
+        m >= 1 || throw(ArgumentError("there must be at least one constraint"))
+        1 <= index_ineq_start <= m + 1 ||
+            throw(ArgumentError("index_ineq_start must be between 1 and length(b) + 1"))
         for (A, C, n) in zip(As_vec, Cs, ns)
-            @assert size(A) == (m, n * n)
-            @assert size(C) == (n, n)
-            @assert issymmetric(C)
+            n >= 1 || throw(ArgumentError("all blocks must have size >= 1"))
+            issymmetric(C) || throw(ArgumentError("all cost matrices must be symmetric"))
+            size(A) == (m, n * n) ||
+                throw(DimensionMismatch("A must have size $((m, n * n)), got $(size(A))"))
 
             # check that all constraint matrices are symmetric
             transposed_indices::Vector{Int} = vec(transpose(reshape(1:(n * n), n, n)))
-            @assert A == A[:, transposed_indices]
+            A == A[:, transposed_indices] ||
+                throw(ArgumentError("all constraint matrices must be symmetric"))
         end
 
         return new{T,M,M2}(As_vec, b, Cs, m, ns, index_ineq_start)
@@ -83,11 +87,15 @@ end
 function SdpData(
     As::Vector{Vector{M}}, b::Vector{T}, Cs::Vector{M2}, index_ineq_start::Int
 ) where {T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
-    @assert length(As) == length(Cs)
+    length(As) == length(Cs) ||
+        throw(DimensionMismatch("As and Cs must have the same length >= 1"))
     for (A, C) in zip(As, Cs)
-        @assert length(A) == length(b) >= 1
-        @assert all(size(Ai) == size(C) for Ai in A)
-        @assert allequal(issparse, A)
+        length(A) == length(b) >= 1 ||
+            throw(DimensionMismatch("A and b must have the same length >= 1"))
+        all(size(Ai) == size(C) for Ai in A) ||
+            throw(DimensionMismatch("all matrices of a block must have the same size"))
+        allequal(issparse, A) ||
+            throw(ArgumentError("A must contain either only dense or only sparse matrices"))
     end
     return SdpData(M[vectorize(A) for A in As], b, Cs, index_ineq_start)
 end
