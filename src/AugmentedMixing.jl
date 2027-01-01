@@ -171,7 +171,7 @@ struct Data{
             end
 
             # create -Bi for this column
-            push!(minus_Bis[b], transpose(-Ai[my_indicess[b][i], :]))
+            push!(minus_Bis[b], copy(transpose(-Ai[my_indicess[b][i], :])))
         end
 
         return new{T,M,M2}(
@@ -461,7 +461,7 @@ function augmented_mixing(
         @printf "\nThis is a dense SDP with %d nonzeros in A.\n" num_nnz
         @printf "Density of A: %g %%\n\n" 100.0 * num_nnz / (m * sum(n * n for n in ns))
     else
-        num_nnz = sum(nnz, As_vec)
+        num_nnz = sum(count(!iszero, A) for A in As_vec)
         @printf "\nThis is a sparse SDP with %d nonzeros in A.\n" num_nnz
         @printf "Density of A: %g %%\n\n" 100.0 * num_nnz / (m * sum(n * n for n in ns))
     end

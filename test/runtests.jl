@@ -277,6 +277,17 @@ end
         end
     end
 
+    @testset "one dense block and one sparse block" begin
+        As, b, Cs, index_ineq_start = random_two_block_instance()
+        DenseOrSparse = Union{Matrix{Float64},SparseMatrixCSC{Float64,Int}}
+        mixed_As = Vector{DenseOrSparse}[As[1], sparse.(As[2])]
+        mixed_Cs = DenseOrSparse[Cs[1], sparse(Cs[2])]
+        sdp = SdpData(mixed_As, b, mixed_Cs, index_ineq_start)
+        Xs, y, Zs, status, ws = solve(sdp)
+        @test status == :tol
+        test_solution(sdp, Xs, y, Zs)
+    end
+
     @testset "keyword arguments" begin
         for kwargs in (
             (; tol=1e-8),
