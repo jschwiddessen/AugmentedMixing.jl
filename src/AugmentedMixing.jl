@@ -18,6 +18,7 @@ We refer to the paper <https://doi.org/10.1080/10556788.2026.2683647> for implem
 module AugmentedMixing
 
 using LinearAlgebra, Optim, Printf, SparseArrays
+using Optim: NLSolversBase
 using Random: shuffle!
 import GenericLinearAlgebra # provides eigen() for extended precision types, e.g., Double64 and BigFloat
 
@@ -339,22 +340,22 @@ function update_column!(
     # Save current column vi to perform incremental updates/computations.
     @views data.vi_olds[b] .= point.Vs[b][:, i] # O(k)
 
-    # Do first (function and) gradient evaluation to specify stopping criterion.
-    f_and_g!(data.tmp_vis[b], data.vi_olds[b], b, i, sdp, point, data.vi_olds[b], data)
-
-    # Set g_tol such that we always make some progress compared to the starting solution.
-    g_tol::T = min(epsilon, delta * norm(data.tmp_vis[b], Inf))
-
-    @views data.tmp_vis[b] .= data.vi_olds[b] # O(k)
-
     function fg!(grad::Vector{T}, vi::Vector{T})
         return f_and_g!(grad, vi, b, i, sdp, point, data.vi_olds[b], data)
     end
     f(vi::Vector{T}) = fg!(similar(vi), vi) # only the function value; rarely needed
 
+    objective = OnceDifferentiable(f, fg!, fg!, data.vi_olds[b], zero(T))
+
+    # Do first (function and) gradient evaluation to specify stopping criterion.
+    _, grad::Vector{T} = NLSolversBase.value_gradient!(objective, data.vi_olds[b])
+
+    # Set g_tol such that we always make some progress compared to the starting solution.
+    g_tol::T = min(epsilon, delta * norm(grad, Inf))
+
     res = Optim.optimize(
-        OnceDifferentiable(f, fg!, fg!, data.tmp_vis[b], zero(T)), # function and gradient
-        data.tmp_vis[b], # starting point
+        objective, # function and gradient
+        data.vi_olds[b], # starting point
         LBFGS(), # algorithm
         Optim.Options(;
             x_abstol=zero(T),
