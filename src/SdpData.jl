@@ -1,10 +1,13 @@
 # SDP input format
 
+# matrix types that are supported for the SDP data
+const DenseOrSparse{T} = Union{Matrix{T},SparseMatrixCSC{T,Int}}
+
 """
     struct SdpData{
         T<:AbstractFloat,
-        M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-        M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
+        M<:Union{Matrix{T},SparseMatrixCSC{T,Int}},
+        M2<:Union{Matrix{T},SparseMatrixCSC{T,Int}},
     }
 
 Used to specify an SDP that can be solved with [`augmented_mixing`](@ref).
@@ -14,7 +17,7 @@ An SDP with q blocks reads:
 minimize `< C_1 , X_1 > + ... + < C_q , X_q >` subject to `A_1(X_1) + ... + A_q(X_q) = (or >=) b` and `X_1, ... , X_q` are symmetric, positive semidefinite matrices
 
 # Notes
-All provided matrices must be symmetric. All matrices and vectors must be either of type Matrix{T} or SparseMatrixCSC{T,Int64}.
+All provided matrices must be symmetric. All matrices and vectors must be either of type Matrix{T} or SparseMatrixCSC{T,Int}.
 
 Inequality constraints are supported. All affine constraints must be ordered such that all equality constraints appear first,
 followed by all inequality constraints. The argument `index_ineq_start` must be set to the index of the first inequality constraint.
@@ -32,38 +35,30 @@ For containers with two dimensions, the first dimension always identifies the bl
 
 General constructors for multi-block SDPs:
 
-    sdp = SdpData(As::Vector{Vector{M}}, b::Vector{T}, Cs::Vector{M2}, index_ineq_start::Int64)
-    sdp = SdpData(As_vec::Vector{M}, b::Vector{T}, Cs::Vector{M2}, index_ineq_start::Int64)
+    sdp = SdpData(As::Vector{Vector{M}}, b::Vector{T}, Cs::Vector{M2}, index_ineq_start::Int)
+    sdp = SdpData(As_vec::Vector{M}, b::Vector{T}, Cs::Vector{M2}, index_ineq_start::Int)
 
 Constructors for single-block SDPs:
 
-    sdp = SdpData(A::M, b::Vector{T}, C::M2, index_ineq_start::Int64)
-    sdp = SdpData(A::Vector{M}, b::Vector{T}, C::M2, index_ineq_start::Int64)
+    sdp = SdpData(A::M, b::Vector{T}, C::M2, index_ineq_start::Int)
+    sdp = SdpData(A::Vector{M}, b::Vector{T}, C::M2, index_ineq_start::Int)
     
 Converting to a different floating-point type (e.g. `Float64` -> `BigFloat`):
 WARNING: Use with care! This cannot increase the precision of the SDP data itself.
 
     sdp = SdpData(sdp::SdpData{T,M,M2}, T_new::Type{<:AbstractFloat})
 """
-struct SdpData{
-    T<:AbstractFloat,
-    M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-    M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-}
+struct SdpData{T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
     As_vec::Vector{M}
     b::Vector{T}
     Cs::Vector{M2}
-    m::Int64
-    ns::Vector{Int64}
-    index_ineq_start::Int64
+    m::Int
+    ns::Vector{Int}
+    index_ineq_start::Int
 
     function SdpData(
-        As::Vector{Vector{M}}, b::Vector{T}, Cs::Vector{M2}, index_ineq_start::Int64
-    ) where {
-        T<:AbstractFloat,
-        M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-        M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-    }
+        As::Vector{Vector{M}}, b::Vector{T}, Cs::Vector{M2}, index_ineq_start::Int
+    ) where {T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
         @assert length(As) >= 1 && length(As) == length(Cs)
         @assert all(length(A) >= 1 for A in As)
         @assert all(all(size(Ai) .>= (1, 1)) for A in As for Ai in A)
@@ -71,8 +66,8 @@ struct SdpData{
             @assert (all(issparse(Ai) for Ai in A) || all(!issparse(Ai) for Ai in A))
         end
 
-        m::Int64 = size(As[1], 1)
-        ns::Vector{Int64} = [size(C, 1) for C in Cs]
+        m::Int = size(As[1], 1)
+        ns::Vector{Int} = [size(C, 1) for C in Cs]
 
         @assert all(ns .>= 1)
         @assert 1 <= index_ineq_start && index_ineq_start <= m + 1
@@ -91,11 +86,11 @@ struct SdpData{
         for i in eachindex(ns, As)
             A::Vector{M} = As[i]
             if issparse(A[1]) # sparse matrices
-                I::Vector{Int64} = []
-                J::Vector{Int64} = []
+                I::Vector{Int} = []
+                J::Vector{Int} = []
                 V::Vector{T} = []
                 for j in 1:m
-                    Aj_I::Vector{Int64}, Aj_J::Vector{Int64}, Aj_V::Vector{T} = findnz(A[j])
+                    Aj_I::Vector{Int}, Aj_J::Vector{Int}, Aj_V::Vector{T} = findnz(A[j])
                     for k in eachindex(Aj_I, Aj_J, Aj_V)
                         push!(I, j)
                         push!(J, vecInd(ns[i], Aj_I[k], Aj_J[k]))
@@ -115,24 +110,16 @@ struct SdpData{
     end
 
     function SdpData(
-        A::Vector{M}, b::Vector{T}, C::M2, index_ineq_start::Int64
-    ) where {
-        T<:AbstractFloat,
-        M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-        M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-    }
+        A::Vector{M}, b::Vector{T}, C::M2, index_ineq_start::Int
+    ) where {T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
         return SdpData([A], b, [C], index_ineq_start)
     end
 
     function SdpData(
-        As_vec::Vector{M}, b::Vector{T}, Cs::Vector{M2}, index_ineq_start::Int64
-    ) where {
-        T<:AbstractFloat,
-        M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-        M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-    }
-        m::Int64 = size(As_vec[1], 1)
-        ns::Vector{Int64} = [size(C, 1) for C in Cs]
+        As_vec::Vector{M}, b::Vector{T}, Cs::Vector{M2}, index_ineq_start::Int
+    ) where {T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
+        m::Int = size(As_vec[1], 1)
+        ns::Vector{Int} = [size(C, 1) for C in Cs]
 
         @assert all(ns .>= 1)
         @assert all(m == size(A, 1) for A in As_vec)
@@ -144,7 +131,7 @@ struct SdpData{
 
         # check that all constraint matrices are symmetric
         for (A, n) in zip(As_vec, ns)
-            transposed_indices::Vector{Int64} = vec(transpose(reshape(1:(n * n), n, n)))
+            transposed_indices::Vector{Int} = vec(transpose(reshape(1:(n * n), n, n)))
             @assert A == A[:, transposed_indices]
         end
 
@@ -152,22 +139,12 @@ struct SdpData{
     end
 
     function SdpData(
-        A::M, b::Vector{T}, C::M2, index_ineq_start::Int64
-    ) where {
-        T<:AbstractFloat,
-        M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-        M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-    }
+        A::M, b::Vector{T}, C::M2, index_ineq_start::Int
+    ) where {T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
         return SdpData([A], b, [C], index_ineq_start)
     end
 
-    function SdpData(
-        sdp::SdpData{T,M,M2}, T_new::Type{<:AbstractFloat}
-    ) where {
-        T<:AbstractFloat,
-        M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-        M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-    }
+    function SdpData(sdp::SdpData, T_new::Type{<:AbstractFloat})
         return SdpData(
             map.(T_new, sdp.As_vec),
             map(T_new, sdp.b),
@@ -177,13 +154,7 @@ struct SdpData{
     end
 end
 
-function scale_sdp(
-    sdp::SdpData{T,M,M2}, use_scaling::Bool
-) where {
-    T<:AbstractFloat,
-    M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-    M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-}
+function scale_sdp(sdp::SdpData{T,M,M2}, use_scaling::Bool) where {T,M,M2}
     tstart::Float64 = time()
 
     As_vec::Vector{M} = copy.(sdp.As_vec)
@@ -243,9 +214,7 @@ function scale_sdp(
     return scaled_sdp, scale_constraints, scale_A, scale_b, scale_C
 end
 
-function print_coefficient_ranges(
-    sdp::SdpData{T,M}
-) where {T<:AbstractFloat,M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}}}
+function print_coefficient_ranges(sdp::SdpData{T}) where {T}
     min_val::T, max_val::T = coefficient_range(sdp.As_vec)
     @printf "A range: [%.0e, %.0e]\n" min_val max_val
     min_val, max_val = coefficient_range(sdp.b)

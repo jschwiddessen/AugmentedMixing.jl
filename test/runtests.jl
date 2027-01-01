@@ -5,7 +5,7 @@ using LinearAlgebra, SparseArrays, DoubleFloats, Random
 
 Random.seed!(12345)
 
-@inline function vecInd(n::Int64, i::Int64, j::Int64)
+@inline function vecInd(n::Int, i::Int, j::Int)
     @assert n >= 1
     @assert 1 <= i && i <= n
     @assert 1 <= j && j <= n
@@ -15,12 +15,12 @@ end
 function random_qubo_instance(n, cuts::Bool, T)
     C::Matrix{Float64} = Symmetric(rand(Float64, n, n))
 
-    num_cuts::Int64 = 4 * n * (n - 1) * (n - 2) / 6
-    m::Int64 = cuts ? n + num_cuts : n
+    num_cuts::Int = 4 * n * (n - 1) * (n - 2) / 6
+    m::Int = cuts ? n + num_cuts : n
     b::Vector{T} = cuts ? [ones(T, n); -ones(T, num_cuts)] : ones(T, n)
 
-    I::Vector{Int64} = []
-    J::Vector{Int64} = []
+    I::Vector{Int} = []
+    J::Vector{Int} = []
     V::Vector{T} = []
 
     sizehint!(I, cuts ? n + 6 * num_cuts : n)
@@ -34,7 +34,7 @@ function random_qubo_instance(n, cuts::Bool, T)
     end
 
     if cuts
-        next::Int64 = n + 1
+        next::Int = n + 1
         for i in 1:n
             for j in (i + 1):n
                 for k in (j + 1):n
@@ -368,7 +368,7 @@ end
         point.y .= [randn(n); rand(m - n)]
         point.AX .= A * vec(point.Xs[1])
         point.CX = dot(C, point.Xs[1])
-        data = AugmentedMixing.Data{Float64,typeof(A),typeof(C)}(qubo, k)
+        data = AugmentedMixing.Data(qubo, k)
 
         # entries that update_column! saves before it calls f_and_g!
         my_indices = data.my_indicess[1][i]

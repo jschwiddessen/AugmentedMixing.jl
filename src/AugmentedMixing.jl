@@ -53,9 +53,7 @@ struct WarmStart{T<:AbstractFloat}
         return new{T}(mu, Vs, y)
     end
 
-    function WarmStart(
-        warm_start::WarmStart{T}, T_new::Type{<:AbstractFloat}
-    ) where {T<:AbstractFloat}
+    function WarmStart(warm_start::WarmStart, T_new::Type{<:AbstractFloat})
         return WarmStart(
             map(T_new, warm_start.mu), map.(T_new, warm_start.Vs), map.(T_new, warm_start.y)
         )
@@ -63,7 +61,7 @@ struct WarmStart{T<:AbstractFloat}
 end
 
 # stores current iterates and evaluations of linear operators
-mutable struct Point{T}
+mutable struct Point{T<:AbstractFloat}
     Xs::Vector{Matrix{T}} # X[b] = V[b]^T * V[b]
     y::Vector{T} # dual variables of affine constraints; length m; nonnegative for inequality constraints
     CX::T # current objective value; CX = <Cs[1], Xs[1]> + ... + <Cs[q], Xs[q]>
@@ -72,12 +70,12 @@ mutable struct Point{T}
     mu::T # penalty parameter > 0
 
     function Point{T}(
-        ns::Vector{Int64},
-        ks::Vector{Int64},
-        m::Int64,
+        ns::Vector{Int},
+        ks::Vector{Int},
+        m::Int,
         mu_start::T;
         warm_start::Union{WarmStart,Nothing}=nothing,
-    ) where {T<:AbstractFloat}
+    ) where {T}
         if isnothing(warm_start)
             Vs::Vector{Matrix{T}} = []
             Xs::Vector{Matrix{T}} = []
@@ -125,11 +123,7 @@ include("Printing.jl")
 include("SdpData.jl")
 
 # If something belongs to a specific block, the first index is always used to identify the block!
-struct Data{
-    T<:AbstractFloat,
-    M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}}, # for constraints
-    M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}}, # for cost matrices
-}
+struct Data{T<:AbstractFloat,M<:DenseOrSparse{T}}
     vi_diffs::Vector{Vector{T}} # vi_new - vi_old; vi_diffs[b] for block b
     V_T_vi_diffs::Vector{Vector{T}} # to store V^T * vi_diff with a different entry i, see update_V_T_vi_diff!; V_T_vi_diffs[b] for block b
     minus_Bis::Vector{Vector{M}} # matrices minus_Bis[b][i] where b is a block and i in [ns[b]]; each matrix minus_Bis[b][i] is an (ns[b] x length(my_indicess[b][i]))-matrix
@@ -140,20 +134,14 @@ struct Data{
     tmp_my_indicess::Vector{Vector{Vector{T}}} # vectors tmp_my_indicess[b][i] where b is a block and i in [ns[b]]; each vector tmp_my_indicess[b][i] has the same length as my_indicess[b][i]
     b_minus_AXs::Vector{Vector{Vector{T}}} # vectors b_minus_AXs[b][i] where b is a block and i in [ns[b]]; each vector contains the entries my_indicess[b][i] of b - A(X) before column i is updated
     ys::Vector{Vector{Vector{T}}} # vectors ys[b][i] where b is a block and i in [ns[b]]; each vector contains the entries my_indicess[b][i] of y
-    ineq_starts::Vector{Vector{Int64}} # vectors ineq_starts[b][i] where b is a block and i in [ns[b]]; each ineq_starts[b][i] contains the first index stored in my_indicess[b][i] that corresponds to an inequality
+    ineq_starts::Vector{Vector{Int}} # vectors ineq_starts[b][i] where b is a block and i in [ns[b]]; each ineq_starts[b][i] contains the first index stored in my_indicess[b][i] that corresponds to an inequality
 
-    function Data{T,M,M2}(
-        sdp::SdpData{T,M,M2}, k::Int64
-    ) where {
-        T<:AbstractFloat,
-        M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-        M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-    }
+    function Data(sdp::SdpData{T,M}, k::Int) where {T,M}
         As_vec::Vector{M} = sdp.As_vec
-        ns::Vector{Int64} = sdp.ns
+        ns::Vector{Int} = sdp.ns
 
-        my_indicess::Vector{Vector{Vector{Int64}}} = [Vector{Int64}[] for _ in ns]
-        ineq_starts::Vector{Vector{Int64}} = [zeros(Int64, n) for n in ns]
+        my_indicess::Vector{Vector{Vector{Int}}} = [Vector{Int}[] for _ in ns]
+        ineq_starts::Vector{Vector{Int}} = [zeros(Int, n) for n in ns]
         minus_Bis::Vector{Vector{M}} = [M[] for _ in ns]
 
         for (b, n) in pairs(ns), i in 1:n
@@ -174,7 +162,7 @@ struct Data{
             push!(minus_Bis[b], copy(transpose(-Ai[my_indicess[b][i], :])))
         end
 
-        return new{T,M,M2}(
+        return new{T,M}(
             [zeros(T, min(n, k)) for n in ns], # vi_diffs
             [zeros(T, n) for n in ns], # V_T_vi_diffs
             minus_Bis, # minus_Bis
@@ -190,15 +178,13 @@ struct Data{
     end
 end # Data
 
-function barvinok_pataki_bound(
-    sdp::SdpData{T,M}
-) where {T<:AbstractFloat,M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}}}
-    m::Int64 = sdp.m
-    n::Int64 = maximum(sdp.ns)
-    return min(n, ceil(Int64, sqrt(2m)))
+function barvinok_pataki_bound(sdp::SdpData)
+    m::Int = sdp.m
+    n::Int = maximum(sdp.ns)
+    return min(n, ceil(Int, sqrt(2m)))
 end
 
-@inline function vecInd(n::Int64, i::Int64, j::Int64)
+function vecInd(n::Int, i::Int, j::Int)
     @assert n >= 1
     @assert 1 <= i && i <= n
     @assert 1 <= j && j <= n
@@ -208,8 +194,8 @@ end
 # compute d = V^T * (vi - vi_old) and set d_i = (|vi|^2 - |vi_old|^2) / 2
 # If vi_old is replaced by vi, then <A, X> changes by 2 * <A[:, i], d> for all symmetric matrices A.
 function update_V_T_vi_diff!(
-    vi::Vector{T}, vi_old::Vector{T}, b::Int64, i::Int64, point::Point{T}, data::Data{T}
-) where {T<:AbstractFloat}
+    vi::Vector{T}, vi_old::Vector{T}, b::Int, i::Int, point::Point{T}, data::Data{T}
+) where {T}
     data.vi_diffs[b] .= vi .- vi_old # O(k)
     mul!(data.V_T_vi_diffs[b], transpose(point.Vs[b]), data.vi_diffs[b]) # O(k*n)
     data.V_T_vi_diffs[b][i] = (dot(vi, vi) - dot(vi_old, vi_old)) / 2 # O(k)
@@ -221,17 +207,13 @@ end
 function f_and_g!(
     grad::Vector{T},
     vi::Vector{T},
-    b::Int64,
-    i::Int64,
-    sdp::SdpData{T,M,M2},
+    b::Int,
+    i::Int,
+    sdp::SdpData{T},
     point::Point{T},
     vi_old::Vector{T},
-    data::Data{T,M},
-) where {
-    T<:AbstractFloat,
-    M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-    M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-}
+    data::Data{T},
+) where {T}
     # When annotating the complexity, "m" always refers to length(data.my_indicess[b][i])
     update_V_T_vi_diff!(vi, vi_old, b, i, point, data) # O(k*n)
 
@@ -246,7 +228,7 @@ function f_and_g!(
     # add the penalty terms and replace b - A(X) by y + mu * (b - A(X)), or by zero for inactive inequalities
     y::Vector{T} = data.ys[b][i] # O(1)
     mu::T = point.mu # O(1)
-    ineq_start::Int64 = data.ineq_starts[b][i] # O(1)
+    ineq_start::Int = data.ineq_starts[b][i] # O(1)
     @inbounds @simd for j in eachindex(tmp_m, y) # O(m)
         b_minus_AX = tmp_m[j]
         y_new = y[j] + mu * b_minus_AX
@@ -267,19 +249,15 @@ end
 
 function update_column!(
     point::Point{T},
-    sdp::SdpData{T,M,M2},
-    b::Int64,
-    i::Int64,
-    data::Data{T,M,M2},
+    sdp::SdpData{T},
+    b::Int,
+    i::Int,
+    data::Data{T},
     delta::T,
     epsilon::T,
-    max_evals::Int64,
-) where {
-    T<:AbstractFloat,
-    M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-    M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-}
-    n::Int64 = sdp.ns[b]
+    max_evals::Int,
+) where {T}
+    n::Int = sdp.ns[b]
     @assert 1 <= i && i <= n
     @assert delta > zero(T)
     @assert epsilon > zero(T)
@@ -296,7 +274,7 @@ function update_column!(
     objective = OnceDifferentiable(f, fg!, fg!, data.vi_olds[b], zero(T))
 
     # Save b - A(X) and y for all constraints in which this column is involved.
-    my_indices::Vector{Int64} = data.my_indicess[b][i]
+    my_indices::Vector{Int} = data.my_indicess[b][i]
     @views data.b_minus_AXs[b][i] .= sdp.b[my_indices] .- point.AX[my_indices] # O(m)
     @views data.ys[b][i] .= point.y[my_indices] # O(m)
 
@@ -326,7 +304,7 @@ function update_column!(
         ),
     )
 
-    evals::Int64 = Optim.f_calls(res)
+    evals::Int = Optim.f_calls(res)
     data.tmp_vis[b] .= res.minimizer
 
     @assert all(isfinite, data.tmp_vis[b])
@@ -404,8 +382,8 @@ function augmented_mixing(
     tol::T=T(1e-12),
     mu_start::T=T(sqrt(maximum(original_sdp.ns))),
     time_limit::Real=Inf,
-    max_iters::Int64=typemax(Int64),
-    iters_Z::Int64=50,
+    max_iters::Int=typemax(Int),
+    iters_Z::Int=50,
     scaling::Bool=true,
     shuffling::Bool=false,
     double_sweep::Bool=false,
@@ -413,15 +391,11 @@ function augmented_mixing(
     p::T=one(T),
     delta::T=T(1e-2),
     epsilon::T=T(1e-2),
-    max_evals::Int64=1000,
+    max_evals::Int=1000,
     tau::T=T(1.03),
     rat_min::T=T(0.8),
     rat_max::T=T(1.2),
-) where {
-    T<:AbstractFloat,
-    M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-    M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-}
+) where {T,M,M2}
     @assert tol > zero(T)
     @assert time_limit > 0.0
     @assert max_iters > 0
@@ -451,13 +425,13 @@ function augmented_mixing(
         As_vec::Vector{M},
         b::Vector{T},
         Cs::Vector{M2},
-        m::Int64,
-        ns::Vector{Int64},
-        index_ineq_start::Int64,
+        m::Int,
+        ns::Vector{Int},
+        index_ineq_start::Int,
     ) = sdp
 
     if M == Matrix{T}
-        num_nnz::Int64 = sum(count(!iszero, A) for A in As_vec)
+        num_nnz::Int = sum(count(!iszero, A) for A in As_vec)
         @printf "\nThis is a dense SDP with %d nonzeros in A.\n" num_nnz
         @printf "Density of A: %g %%\n\n" 100.0 * num_nnz / (m * sum(n * n for n in ns))
     else
@@ -473,7 +447,7 @@ function augmented_mixing(
     @printf "m = %d\n" m
     @printf "equality constraints: %d\n" index_ineq_start - 1
     @printf "inequality constraints: %d\n" m - index_ineq_start + 1
-    kk::Int64 = barvinok_pataki_bound(original_sdp)
+    kk::Int = barvinok_pataki_bound(original_sdp)
     @assert kk > 0
     @printf "k = %d\n" kk
 
@@ -482,7 +456,7 @@ function augmented_mixing(
     point::Point{T} = Point{T}(ns, kks, m, mu_start; warm_start)
 
     tstart_data::Float64 = time()
-    data::Data{T,M,M2} = Data{T,M,M2}(sdp, kk)
+    data::Data{T,M} = Data(sdp, kk)
     time_data = time() - tstart_data
     @printf "\nCreating \"data\" took %.2f seconds\n\n" time_data
 
@@ -498,11 +472,11 @@ function augmented_mixing(
         mul!(point.AX, As_vec[b], reshape(view(point.Xs[b], :, :), :), one(T), one(T))
     end
 
-    total_sum_evals::Int64 = 0
-    iter::Int64 = 0
+    total_sum_evals::Int = 0
+    iter::Int = 0
 
-    last_iter_evals::Vector{Int64} = zeros(Int64, 10)
-    last_max_evals::Vector{Int64} = zeros(Int64, length(last_iter_evals))
+    last_iter_evals::Vector{Int} = zeros(Int, 10)
+    last_max_evals::Vector{Int} = zeros(Int, length(last_iter_evals))
 
     print_header()
     primal_obj, dual_obj, gap, pinf, compl_not_psd_abs = compute_errors(sdp, point)
@@ -540,15 +514,15 @@ function augmented_mixing(
 
         AX_old .= point.AX # needed for computing d_rat
 
-        iter_evals::Int64 = 0
-        max_iter_evals::Int64 = 0
+        iter_evals::Int = 0
+        max_iter_evals::Int = 0
 
         if shuffling
             shuffle!(pairs_list)
         end
 
         for (b, i) in pairs_list
-            evals::Int64 = update_column!(point, sdp, b, i, data, delta, epsilon, max_evals)
+            evals::Int = update_column!(point, sdp, b, i, data, delta, epsilon, max_evals)
             total_sum_evals += evals
             iter_evals += evals
             max_iter_evals = max(max_iter_evals, evals)
@@ -556,7 +530,7 @@ function augmented_mixing(
 
         if double_sweep
             for (b, i) in reverse(pairs_list)
-                evals::Int64 = update_column!(
+                evals::Int = update_column!(
                     point, sdp, b, i, data, delta, epsilon, max_evals
                 )
                 total_sum_evals += evals
@@ -680,7 +654,7 @@ function augmented_mixing(
 end
 
 # compute the objective values and all errors for which we do not need Z
-function compute_errors(sdp::SdpData{T}, point::Point{T}) where {T<:AbstractFloat}
+function compute_errors(sdp::SdpData{T}, point::Point{T}) where {T}
     primal_obj::T = point.CX
     dual_obj::T = dot(sdp.b, point.y)
     violations::Vector{T} = sdp.b .- point.AX
@@ -705,7 +679,7 @@ end
 # overwritten
 function compute_Z!(
     Zs::Vector{Matrix{T}}, Ss::Vector{Matrix{T}}, sdp::SdpData{T}, point::Point{T}
-) where {T<:AbstractFloat}
+) where {T}
     max_diff::T = zero(T)
     for (Z, S) in zip(Zs, Ss)
         F = eigen!(Symmetric(S))

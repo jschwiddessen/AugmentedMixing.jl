@@ -28,7 +28,7 @@ function print_header()
 end
 
 function print_update(
-    iter::Int64,
+    iter::Int,
     secs::Float64,
     primal_obj::T,
     dual_obj::T,
@@ -39,13 +39,13 @@ function print_update(
     compl_not_psd_abs::T,
     point::Point{T},
     done::Bool,
-    total_sum_evals::Int64,
-    last_iter_evals::Vector{Int64},
-    last_max_evals::Vector{Int64},
+    total_sum_evals::Int,
+    last_iter_evals::Vector{Int},
+    last_max_evals::Vector{Int},
     norm_p_res::T,
     norm_d_res::T,
     use_double_sweep::Bool,
-) where {T<:AbstractFloat}
+) where {T}
     @assert iter >= 0
     @assert secs >= 0
     @assert gap >= 0
@@ -59,7 +59,7 @@ function print_update(
     @assert length(last_iter_evals) == length(last_max_evals)
     @assert minimum(last_max_evals) >= 0
 
-    n::Int64 = sum(size(V, 2) for V in point.Vs)
+    n::Int = sum(size(V, 2) for V in point.Vs)
     avg_evals::Float64 = compute_avg_evals(
         use_double_sweep ? 2 * n : n, iter, last_iter_evals
     )
@@ -97,7 +97,7 @@ function print_dashed_line()
     )
 end
 
-function compute_avg_evals(n::Int64, iter::Int64, last_iter_evals::Vector{Int64})
+function compute_avg_evals(n::Int, iter::Int, last_iter_evals::Vector{Int})
     @assert n >= 1
     @assert iter >= 0
     @assert length(last_iter_evals) >= 1
