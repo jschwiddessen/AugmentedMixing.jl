@@ -364,10 +364,8 @@ end
         A, b, C, m = qubo.As_vec[1], qubo.b, qubo.Cs[1], qubo.m
         eqs, ineqs = 1:n, (n + 1):m
 
-        point = AugmentedMixing.Point{Float64}([n], [k], m, mu)
+        point = AugmentedMixing.starting_point(qubo, k, mu, nothing)
         point.y .= [randn(n); rand(m - n)]
-        point.AX .= A * vec(point.Xs[1])
-        point.CX = dot(C, point.Xs[1])
         data = AugmentedMixing.Data(qubo, k)
 
         # entries that update_column! saves before it calls f_and_g!

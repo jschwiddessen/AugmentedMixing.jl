@@ -25,6 +25,8 @@ import GenericLinearAlgebra # provides eigen() for extended precision types, e.g
 
 export augmented_mixing, SdpData, WarmStart
 
+include("SdpData.jl")
+
 """
     struct WarmStart{T<:AbstractFloat}
         mu::T
@@ -63,61 +65,56 @@ end
 
 # stores current iterates and evaluations of linear operators
 mutable struct Point{T<:AbstractFloat}
-    Xs::Vector{Matrix{T}} # X[b] = V[b]^T * V[b]
-    y::Vector{T} # dual variables of affine constraints; length m; nonnegative for inequality constraints
+    const Xs::Vector{Matrix{T}} # X[b] = V[b]^T * V[b]
+    const y::Vector{T} # dual variables of affine constraints; length m; nonnegative for inequality constraints
     CX::T # current objective value; CX = <Cs[1], Xs[1]> + ... + <Cs[q], Xs[q]>
-    AX::Vector{T} # used to store A(X) = A_1(X_1) + ... + A_q(X_q) where q is the number of blocks
-    Vs::Vector{Matrix{T}} # our current iterates Vs[1], Vs[2], ..., Vs[q]
+    const AX::Vector{T} # used to store A(X) = A_1(X_1) + ... + A_q(X_q) where q is the number of blocks
+    const Vs::Vector{Matrix{T}} # our current iterates Vs[1], Vs[2], ..., Vs[q]
     mu::T # penalty parameter > 0
+end
 
-    function Point{T}(
-        ns::Vector{Int},
-        ks::Vector{Int},
-        m::Int,
-        mu_start::T;
-        warm_start::Union{WarmStart,Nothing}=nothing,
-    ) where {T}
-        if isnothing(warm_start)
-            Vs::Vector{Matrix{T}} = []
-            Xs::Vector{Matrix{T}} = []
-            for b in eachindex(ns, ks)
-                V::Matrix{T} = randn(T, min(ks[b], ns[b]), ns[b])
-                foreach(v -> v .= v ./ norm(v), eachcol(V))
-                push!(Vs, V)
-                X::Matrix{T} = Symmetric(V' * V) # V' * V may be slightly unsymmetric in extended precision
-                @assert issymmetric(X)
-                push!(Xs, X)
-            end
-            return new{T}(
-                Xs, # X
-                zeros(T, m), # y
-                zero(T), # CX
-                zeros(T, m), # AX
-                Vs, # V
-                mu_start, # mu
-            )
+function Point(sdp::SdpData{T}, Vs::Vector{Matrix{T}}, y::Vector{T}, mu::T) where {T}
+    # V' * V may be slightly unsymmetric in extended precision
+    Xs::Vector{Matrix{T}} = [Symmetric(V' * V) for V in Vs]
+    point::Point{T} = Point{T}(Xs, y, zero(T), zeros(T, sdp.m), Vs, mu)
+    compute_CX_and_AX!(point, sdp)
+    return point
+end
 
-        else # warm start
-            if size.(warm_start.Vs) != tuple.(ks, ns) || length(warm_start.y) != m
-                throw(DimensionMismatch("the warm start does not fit to the SDP"))
-            end
-
-            # work on copies such that the warm start object of the user is never modified
-            Vs = [Matrix{T}(V) for V in warm_start.Vs]
-            return new{T}(
-                [Matrix{T}(Symmetric(V' * V)) for V in Vs], # Xs
-                Vector{T}(warm_start.y), # y
-                zero(T), # CX
-                zeros(T, m), # AX
-                Vs, # Vs
-                warm_start.mu, # mu
-            )
-        end
+# random starting point
+function starting_point(sdp::SdpData{T}, k::Int, mu_start::T, ::Nothing) where {T}
+    Vs::Vector{Matrix{T}} = [randn(T, min(n, k), n) for n in sdp.ns]
+    for V in Vs
+        V ./= transpose(norm.(eachcol(V)))
     end
-end # Point
+    return Point(sdp, Vs, zeros(T, sdp.m), mu_start)
+end
+
+# warm start; mu_start is ignored
+function starting_point(
+    sdp::SdpData{T}, k::Int, mu_start::T, warm_start::WarmStart
+) where {T}
+    sizes::Vector{Tuple{Int,Int}} = [(min(n, k), n) for n in sdp.ns]
+    if size.(warm_start.Vs) != sizes || length(warm_start.y) != sdp.m
+        throw(DimensionMismatch("the warm start does not fit to the SDP"))
+    end
+
+    # work on copies such that the warm start object of the user is never modified
+    Vs::Vector{Matrix{T}} = [Matrix{T}(V) for V in warm_start.Vs]
+    return Point(sdp, Vs, Vector{T}(warm_start.y), T(warm_start.mu))
+end
+
+# compute <C, X> and A(X)
+function compute_CX_and_AX!(point::Point{T}, sdp::SdpData{T}) where {T}
+    point.CX = dot(sdp.Cs, point.Xs)
+    point.AX .= zero(T)
+    for (A, X) in zip(sdp.As_vec, point.Xs)
+        mul!(point.AX, A, vec(X), one(T), one(T))
+    end
+    return nothing
+end
 
 include("Printing.jl")
-include("SdpData.jl")
 
 # If something belongs to a specific block, the first index is always used to identify the block!
 struct Data{T<:AbstractFloat,M<:DenseOrSparse{T}}
@@ -441,15 +438,13 @@ function augmented_mixing(
     @printf "m = %d\n" m
     @printf "equality constraints: %d\n" index_ineq_start - 1
     @printf "inequality constraints: %d\n" m - index_ineq_start + 1
-    kk::Int = barvinok_pataki_bound(original_sdp)
-    @printf "k = %d\n" kk
+    k::Int = barvinok_pataki_bound(sdp)
+    @printf "k = %d\n" k
 
-    kks::Vector{Int} = [min(n, kk) for n in ns]
-
-    point::Point{T} = Point{T}(ns, kks, m, mu_start; warm_start)
+    point::Point{T} = starting_point(sdp, k, mu_start, warm_start)
 
     tstart_data::Float64 = time()
-    data::Data{T,M} = Data(sdp, kk)
+    data::Data{T,M} = Data(sdp, k)
     time_data = time() - tstart_data
     @printf "\nCreating \"data\" took %.2f seconds\n\n" time_data
 
@@ -458,12 +453,6 @@ function augmented_mixing(
     p_rat::Vector{T} = zeros(T, m)
     d_rat::Vector{T} = zeros(T, m)
     AX_old::Vector{T} = zeros(T, m)
-
-    point.AX .= zero(T)
-    point.CX = dot(Cs, point.Xs)
-    for b in eachindex(As_vec, point.Xs)
-        mul!(point.AX, As_vec[b], reshape(view(point.Xs[b], :, :), :), one(T), one(T))
-    end
 
     total_sum_evals::Int = 0
     iter::Int = 0
@@ -537,11 +526,7 @@ function augmented_mixing(
 
         # point.X always is up-to-date, i.e., we have point.X = point.V' * point.V
         # however, rounding errors might accumulate in point.CX and point.AX
-        point.CX = dot(sdp.Cs, point.Xs)
-        point.AX .= zero(T)
-        for b in eachindex(As_vec, point.Xs)
-            mul!(point.AX, As_vec[b], reshape(view(point.Xs[b], :, :), :), one(T), one(T))
-        end
+        compute_CX_and_AX!(point, sdp)
 
         primal_obj, dual_obj, gap, pinf, compl_not_psd_abs = compute_errors(sdp, point)
         dinf::T = typemax(T)
