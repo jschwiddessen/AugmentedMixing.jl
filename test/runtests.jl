@@ -5,124 +5,19 @@ using LinearAlgebra, SparseArrays, DoubleFloats, Random
 
 Random.seed!(12345)
 
-@inline function vecInd(n::Int, i::Int, j::Int)
-    @assert n >= 1
-    @assert 1 <= i && i <= n
-    @assert 1 <= j && j <= n
-    return i + n * (j - 1)
-end
-
-function random_qubo_instance(n, cuts::Bool, T)
-    C::Matrix{Float64} = Symmetric(rand(Float64, n, n))
-
-    num_cuts::Int = 4 * n * (n - 1) * (n - 2) / 6
-    m::Int = cuts ? n + num_cuts : n
-    b::Vector{T} = cuts ? [ones(T, n); -ones(T, num_cuts)] : ones(T, n)
-
-    I::Vector{Int} = []
-    J::Vector{Int} = []
-    V::Vector{T} = []
-
-    sizehint!(I, cuts ? n + 6 * num_cuts : n)
-    sizehint!(J, cuts ? n + 6 * num_cuts : n)
-    sizehint!(V, cuts ? n + 6 * num_cuts : n)
-
-    for i in 1:n
-        push!(I, i)
-        push!(J, vecInd(n, i, i))
-        push!(V, one(T))
-    end
-
+# Random QUBO instance; if "cuts" is true, then all triangle inequalities are added.
+function random_qubo_instance(n::Int, cuts::Bool)
+    C::Matrix{Float64} = Symmetric(rand(n, n))
+    A = [sparse([i], [i], [1.0], n, n) for i in 1:n]
     if cuts
-        next::Int = n + 1
-        for i in 1:n
-            for j in (i + 1):n
-                for k in (j + 1):n
-                    push!(I, next)
-                    push!(J, vecInd(n, i, j))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, i))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, i, k))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, i))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, k))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, j))
-                    push!(V, T(0.5))
-                    next += 1
-
-                    push!(I, next)
-                    push!(J, vecInd(n, i, j))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, i))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, i, k))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, i))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, k))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, j))
-                    push!(V, -T(0.5))
-                    next += 1
-
-                    push!(I, next)
-                    push!(J, vecInd(n, i, j))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, i))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, i, k))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, i))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, k))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, j))
-                    push!(V, -T(0.5))
-                    next += 1
-
-                    push!(I, next)
-                    push!(J, vecInd(n, i, j))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, i))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, i, k))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, i))
-                    push!(V, -T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, j, k))
-                    push!(V, T(0.5))
-                    push!(I, next)
-                    push!(J, vecInd(n, k, j))
-                    push!(V, T(0.5))
-                    next += 1
-                end
-            end
+        signs = [(1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)]
+        for i in 1:n, j in (i + 1):n, k in (j + 1):n, (s_ij, s_ik, s_jk) in signs
+            E = sparse([i, i, j], [j, k, k], [s_ij, s_ik, s_jk] / 2, n, n)
+            push!(A, E + transpose(E))
         end
     end
-
-    return SdpData(SparseArrays.sparse!(I, J, V, m, n * n), b, -C, n + 1)
+    b = [ones(n); -ones(length(A) - n)]
+    return SdpData(A, b, -C, n + 1)
 end
 
 # Random SDP with two blocks, three equality constraints, and two inequality constraints.
@@ -133,7 +28,10 @@ function random_two_block_instance()
     index_ineq_start = 4
 
     random_symmetric(n) = Matrix(Symmetric(randn(n, n)))
-    random_positive_definite(n) = (V = randn(n, n); Matrix(Symmetric(V' * V + I)))
+    function random_positive_definite(n)
+        V = randn(n, n)
+        return Matrix(Symmetric(V' * V + I))
+    end
 
     As = [[random_symmetric(n) for _ in 1:m] for n in ns]
 
@@ -198,7 +96,7 @@ end
 
 @testset verbose = true "AugmentedMixing.jl" begin
     # SDP with equality and inequality constraints that is used in several tests
-    qubo = random_qubo_instance(5, true, Float64)
+    qubo = random_qubo_instance(5, true)
 
     @testset "README example" begin
         readme = read(joinpath(pkgdir(AugmentedMixing), "README.md"), String)
@@ -215,7 +113,7 @@ end
         # Max-Cut relaxation of the 5-cycle (only the constraints of the QUBO instances are used)
         W = [mod(i - j, 5) in (1, 4) ? 1.0 : 0.0 for i in 1:5, j in 1:5]
         C = (W - 2I) / 4
-        basic = random_qubo_instance(5, false, Float64)
+        basic = random_qubo_instance(5, false)
         sdp = SdpData(basic.As_vec[1], basic.b, C, 6)
         test_optimal_value("Max-Cut", sdp, -(25 + 5 * sqrt(5)) / 8)
 
