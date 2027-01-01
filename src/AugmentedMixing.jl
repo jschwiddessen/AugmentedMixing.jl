@@ -112,6 +112,7 @@ function augmented_mixing(
     time_limit > 0 || throw(ArgumentError("time_limit must be positive, got $time_limit"))
     max_iters > 0 || throw(ArgumentError("max_iters must be positive, got $max_iters"))
     iters_Z > 0 || throw(ArgumentError("iters_Z must be positive, got $iters_Z"))
+    p > 0 || throw(ArgumentError("p must be positive, got $p"))
     delta > 0 || throw(ArgumentError("delta must be positive, got $delta"))
     epsilon > 0 || throw(ArgumentError("epsilon must be positive, got $epsilon"))
     max_evals > 0 || throw(ArgumentError("max_evals must be positive, got $max_evals"))

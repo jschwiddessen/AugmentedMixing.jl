@@ -327,8 +327,10 @@ end
         @test_throws ArgumentError SdpData([1.0 0 0 0; 0 1 0 0], b, C, 3) # A not symmetric
         @test_throws DimensionMismatch SdpData(A, ones(3), C, 3) # wrong length of b
         @test_throws DimensionMismatch SdpData(A, b, ones(3, 3), 3) # wrong size of C
+        @test_throws ArgumentError SdpData(A, [1.0, NaN], C, 3) # b not finite
         @test_throws ArgumentError SdpData(A, b, C, 4) # wrong index_ineq_start
         @test_throws ArgumentError solve(SdpData(A, b, C, 3); tol=0.0)
+        @test_throws ArgumentError solve(SdpData(A, b, C, 3); p=0.0)
         warm_start = solve(SdpData(A, b, C, 3); max_iters=1)[5]
         @test_throws DimensionMismatch solve(qubo; warm_start)
     end

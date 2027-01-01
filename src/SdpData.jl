@@ -65,6 +65,7 @@ struct SdpData{T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
         length(As_vec) == length(Cs) >= 1 ||
             throw(DimensionMismatch("As and Cs must have the same length >= 1"))
         m >= 1 || throw(ArgumentError("there must be at least one constraint"))
+        all(isfinite, b) || throw(ArgumentError("all entries of b must be finite"))
         1 <= index_ineq_start <= m + 1 ||
             throw(ArgumentError("index_ineq_start must be between 1 and length(b) + 1"))
         for (A, C, n) in zip(As_vec, Cs, ns)
