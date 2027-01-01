@@ -21,6 +21,7 @@ PrecompileTools = "1.2"
 Printf = "1.11.0"
 Random = "1.11.0"
 SparseArrays = "1.11.0"
+Test = "1.11.0"
 julia = "1.11"
 
 [extras]

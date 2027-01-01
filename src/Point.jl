@@ -8,15 +8,18 @@
 
 Struct to save a state snapshot for warm-starting [`augmented_mixing`](@ref).
 - `mu`: current penalty parameter  
-- `Vs`: block-wise Burer-Monteiro factorization matrices (for each SDP block `b`, `X_b = V_b' * V_b`)  
+- `Vs`: block-wise Burer-Monteiro factorization matrices (for each SDP block `b`,
+  `X_b = V_b' * V_b`)
 - `y`: dual multipliers for affine constraints (nonnegative for inequalities)
 
 Two constructors are provided:
 - `WarmStart(mu, Vs, y)` - not recommended to be used
-- `WarmStart(ws::WarmStart{T}, T_new::Type)` - convert a struct WarmStart to another floating-point type (e.g. `Float64` -> `BigFloat`)
+- `WarmStart(ws::WarmStart{T}, T_new::Type)` - convert a struct WarmStart to another
+  floating-point type (e.g. `Float64` -> `BigFloat`)
 
 A struct WarmStart is returned by [`augmented_mixing`](@ref) and can be fed back via the
-`warm_start` keyword to continue a previous run or to refine a solution after promoting to extended precision.
+`warm_start` keyword to continue a previous run or to refine a solution after promoting to
+extended precision.
 """
 struct WarmStart{T<:AbstractFloat}
     mu::T # penalty parameter

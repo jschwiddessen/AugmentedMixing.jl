@@ -46,7 +46,8 @@ function BlockData(sdp::SdpData{T,M}, b::Int, k::Int) where {T,M}
 end
 
 # compute d = V^T * (vi - vi_old) and set d_i = (|vi|^2 - |vi_old|^2) / 2
-# If vi_old is replaced by vi, then <A, X> changes by 2 * <A[:, i], d> for all symmetric matrices A.
+# If vi_old is replaced by vi, then <A, X> changes by 2 * <A[:, i], d> for all symmetric
+# matrices A.
 function update_V_T_vi_diff!(
     block::BlockData{T}, vi::Vector{T}, i::Int, V::Matrix{T}
 ) where {T}
@@ -85,7 +86,8 @@ function f_and_g!(
     tmp_m .= b_minus_AX # O(m)
     mul!(tmp_m, transpose(minus_Bi), V_T_vi_diff, T(2), one(T)) # O(m*n)
 
-    # add the penalty terms and replace b - A(X) by y + mu * (b - A(X)), or by zero for inactive inequalities
+    # add the penalty terms and replace b - A(X) by y + mu * (b - A(X)), or by zero for
+    # inactive inequalities
     @inbounds @simd for j in eachindex(tmp_m, y) # O(m)
         r = tmp_m[j]
         y_new = y[j] + mu * r

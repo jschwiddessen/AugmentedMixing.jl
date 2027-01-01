@@ -43,7 +43,8 @@ function random_two_block_instance()
     # The vector y is strictly feasible for the dual SDP.
     y = abs.(randn(m)) .+ 0.1
     Cs = [
-        Matrix(Symmetric(random_positive_definite(n) + sum(y .* A))) for (n, A) in zip(ns, As)
+        Matrix(Symmetric(random_positive_definite(n) + sum(y .* A))) for
+        (n, A) in zip(ns, As)
     ]
 
     return As, b, Cs, index_ineq_start
@@ -52,7 +53,7 @@ end
 # Solves an SDP without printing the log.
 function solve(sdp::SdpData; max_iters=10_000, kwargs...)
     return redirect_stdout(devnull) do
-        augmented_mixing(sdp; max_iters, kwargs...)
+        return augmented_mixing(sdp; max_iters, kwargs...)
     end
 end
 
@@ -211,7 +212,8 @@ end
     end
 
     @testset "termination" begin
-        for (kwargs, expected_status) in (((; max_iters=3), :iter), ((; time_limit=1e-9), :time))
+        for (kwargs, expected_status) in
+            (((; max_iters=3), :iter), ((; time_limit=1e-9), :time))
             Xs, y, Zs, status, ws = solve(qubo; kwargs...)
             @test status == expected_status
             @test !iszero(Zs[1]) # Z is always computed at the end
@@ -281,7 +283,9 @@ end
             V[:, i] .= vi
             X = V' * V
             r = b - A * vec(X)
-            return dot(C, X) + dot(y[eqs], r[eqs]) + mu / 2 * norm(r[eqs])^2 +
+            return dot(C, X) +
+                   dot(y[eqs], r[eqs]) +
+                   mu / 2 * norm(r[eqs])^2 +
                    norm(max.(y[ineqs] + mu * r[ineqs], 0))^2 / (2 * mu) -
                    norm(y[ineqs])^2 / (2 * mu)
         end

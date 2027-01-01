@@ -1,19 +1,20 @@
 """
 AugmentedMixing.jl - Implementation of the Augmented Mixing Method for large-scale SDPs
 
-This package implements a Burer-Monteiro factorization-based algorithm
-for arbitrary semidefinite programs in which the factorization matrices
-are updated in a column-wise fashion. Users can call
-[`augmented_mixing`](@ref), which solves an SDP specified by a struct [`SdpData`](@ref) and returns
-an approximate primal-dual solution together with a [`WarmStart`](@ref)
-object to work with extended precision.
+This package implements a Burer-Monteiro factorization-based algorithm for arbitrary
+semidefinite programs in which the factorization matrices are updated in a column-wise
+fashion. Users can call [`augmented_mixing`](@ref), which solves an SDP specified by a
+struct [`SdpData`](@ref) and returns an approximate primal-dual solution together with a
+[`WarmStart`](@ref) object to work with extended precision.
 
 # Public API
 - [`augmented_mixing`](@ref) - main routine called by user
 - [`SdpData`](@ref) - struct to specify the SDP to be solved
-- [`WarmStart`](@ref) - struct returned by [`augmented_mixing`](@ref); can be used for doing a warm start
+- [`WarmStart`](@ref) - struct returned by [`augmented_mixing`](@ref); can be used for doing
+  a warm start
 
-We refer to the paper <https://doi.org/10.1080/10556788.2026.2683647> for implementation details and in-depth explanations of all parameters.
+We refer to the paper <https://doi.org/10.1080/10556788.2026.2683647> for implementation
+details and in-depth explanations of all parameters.
 """
 module AugmentedMixing
 
@@ -21,7 +22,7 @@ using LinearAlgebra, Optim, Printf, SparseArrays
 using Optim: NLSolversBase
 using PrecompileTools: @compile_workload
 using Random: shuffle!
-import GenericLinearAlgebra # provides eigen() for extended precision types, e.g., Double64 and BigFloat
+using GenericLinearAlgebra: GenericLinearAlgebra # eigen() for extended precision types
 
 export augmented_mixing, SdpData, WarmStart
 
@@ -86,7 +87,8 @@ Solve the SDP provided in `sdp` using the Augmented Mixing Method.
 - `ws::WarmStart{T}`: struct to allow warm start from last iterate
 
 # Notes
-We refer to the paper <https://doi.org/10.1080/10556788.2026.2683647> for implementation details and further explanations of all optional keyword arguments.
+We refer to the paper <https://doi.org/10.1080/10556788.2026.2683647> for implementation
+details and further explanations of all optional keyword arguments.
 """
 function augmented_mixing(
     original_sdp::SdpData{T,M,M2};
@@ -342,7 +344,8 @@ function psd_projection(values::Vector{T}, vectors::Matrix{T}) where {T}
     return Symmetric(W * transpose(W))
 end
 
-# solve a small SDP during precompilation such that the first call of augmented_mixing is fast
+# solve a small SDP during precompilation such that the first call of augmented_mixing is
+# fast
 @compile_workload begin
     n = 5
     diagonal = [sparse([i], [i], [1.0], n, n) for i in 1:n]

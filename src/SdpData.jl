@@ -14,20 +14,28 @@ Used to specify an SDP that can be solved with [`augmented_mixing`](@ref).
 
 An SDP with q blocks reads:
 
-minimize `< C_1 , X_1 > + ... + < C_q , X_q >` subject to `A_1(X_1) + ... + A_q(X_q) = (or >=) b` and `X_1, ... , X_q` are symmetric, positive semidefinite matrices
+minimize `< C_1 , X_1 > + ... + < C_q , X_q >` subject to
+`A_1(X_1) + ... + A_q(X_q) = (or >=) b` and `X_1, ... , X_q` are symmetric, positive
+semidefinite matrices
 
 # Notes
-All provided matrices must be symmetric. All matrices and vectors must be either of type Matrix{T} or SparseMatrixCSC{T,Int}.
+All provided matrices must be symmetric. All matrices and vectors must be either of type
+Matrix{T} or SparseMatrixCSC{T,Int}.
 
-Inequality constraints are supported. All affine constraints must be ordered such that all equality constraints appear first,
-followed by all inequality constraints. The argument `index_ineq_start` must be set to the index of the first inequality constraint.
-If there are no inequality constraints, then `index_ineq_start` must be set to length(b) + 1.
+Inequality constraints are supported. All affine constraints must be ordered such that all
+equality constraints appear first, followed by all inequality constraints. The argument
+`index_ineq_start` must be set to the index of the first inequality constraint. If there are
+no inequality constraints, then `index_ineq_start` must be set to length(b) + 1.
 
 The constraint matrices of affine constraints can be specified in two ways:
 
-1) A vector of symmetric matrices (same length as b). For single-block SDPs, the corresponding container is `A::Vector{M}` and for multi-block SDPs, the container is `As::Vector{Vector{M}}`.
+1) A vector of symmetric matrices (same length as b). For single-block SDPs, the
+   corresponding container is `A::Vector{M}` and for multi-block SDPs, the container is
+   `As::Vector{Vector{M}}`.
 
-2) A single big matrix in which each row contains the respective vectorized constraint matrix. For single-block SDPs, the corresponding container is `A::M` and for multi-block SDPs, the container is `As_vec::Vector{M}`.
+2) A single big matrix in which each row contains the respective vectorized constraint
+   matrix. For single-block SDPs, the corresponding container is `A::M` and for multi-block
+   SDPs, the container is `As_vec::Vector{M}`.
 
 For containers with two dimensions, the first dimension always identifies the block.
 
