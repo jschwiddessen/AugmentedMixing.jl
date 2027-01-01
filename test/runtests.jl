@@ -359,6 +359,11 @@ end
         point.CX = dot(C, point.Xs[1])
         data = AugmentedMixing.Data{Float64,typeof(A),typeof(C)}(qubo, k)
 
+        # entries that update_column! saves before it calls f_and_g!
+        my_indices = data.my_indicess[1][i]
+        data.b_minus_AXs[1][i] .= (b - point.AX)[my_indices]
+        data.ys[1][i] .= point.y[my_indices]
+
         y = copy(point.y)
         V = copy(point.Vs[1])
         vi_old = V[:, i]

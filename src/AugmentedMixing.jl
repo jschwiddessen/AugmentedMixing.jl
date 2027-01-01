@@ -129,20 +129,16 @@ struct Data{
     M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}}, # for constraints
     M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}}, # for cost matrices
 }
-    Bi_tildes::Vector{Vector{M}} # matrices Bi_tildes[b][i] where b is a block and i in [ns[b]]; each matrix Bi_tildes[b][i] is a (length(my_indicess[b][i]) x ns[b])-matrix
-    Aj_iis::Vector{Vector{Vector{T}}} # vectors Aj_iis[b][i] where b is a block and i in [ns[b]]; each vector has length m and contains all entries Aj_ii
-    AX_new::Vector{T} # to store the new value of A(X) during column updates; length m
     vi_diffs::Vector{Vector{T}} # vi_new - vi_old; vi_diffs[b] for block b
-    V_T_vi_diffs::Vector{Vector{T}} # to store V^T * vi_diff; V_T_vi_diffs[b] for block b
-    C_i_tildes::Vector{Vector{Vector{T}}} # vectors C_i_tildes[b][i] where b is a block and i in [ns[b]]; each vector has length ns[b] and contains column i of Cs[b] with a zero at position i
-    b_minus_AX::Vector{T} # to store b - A(X) during column updates; length m
+    V_T_vi_diffs::Vector{Vector{T}} # to store V^T * vi_diff with a different entry i, see update_V_T_vi_diff!; V_T_vi_diffs[b] for block b
     minus_Bis::Vector{Vector{M}} # matrices minus_Bis[b][i] where b is a block and i in [ns[b]]; each matrix minus_Bis[b][i] is an (ns[b] x length(my_indicess[b][i]))-matrix
-    y_plus_mu_b_minus_AX::Vector{T} # to store y + mu * (b - A(X)) during column updates; length m
     tmp_ns::Vector{Vector{T}} # vectors tmp_ns[b] where b is a block; each vector has length ns[b]
     vi_olds::Vector{Vector{T}} # vectors vi_olds[b] where b is a block; to store the previous column vi before updating
     tmp_vis::Vector{Vector{T}} # vectors tmp_vis[b] where b is a block; used during column updates
     my_indicess::Vector{Vector{Vector{Int}}} # vectors my_indicess[b][i] where b is a block and i in [ns[b]]; each vector contains all indices in which i (of block b) is involved
     tmp_my_indicess::Vector{Vector{Vector{T}}} # vectors tmp_my_indicess[b][i] where b is a block and i in [ns[b]]; each vector tmp_my_indicess[b][i] has the same length as my_indicess[b][i]
+    b_minus_AXs::Vector{Vector{Vector{T}}} # vectors b_minus_AXs[b][i] where b is a block and i in [ns[b]]; each vector contains the entries my_indicess[b][i] of b - A(X) before column i is updated
+    ys::Vector{Vector{Vector{T}}} # vectors ys[b][i] where b is a block and i in [ns[b]]; each vector contains the entries my_indicess[b][i] of y
     ineq_starts::Vector{Vector{Int64}} # vectors ineq_starts[b][i] where b is a block and i in [ns[b]]; each ineq_starts[b][i] contains the first index stored in my_indicess[b][i] that corresponds to an inequality
 
     function Data{T,M,M2}(
@@ -155,14 +151,9 @@ struct Data{
         As::Vector{Vector{M}} = sdp.As
         As_vec::Vector{M} = sdp.As_vec
         ns::Vector{Int64} = sdp.ns
-        Cs::Vector{M2} = sdp.Cs
-        m::Int64 = sdp.m
 
         my_indicess::Vector{Vector{Vector{Int64}}} = [Vector{Int64}[] for _ in ns]
         ineq_starts::Vector{Vector{Int64}} = [zeros(Int64, n) for n in ns]
-        Bi_tildes::Vector{Vector{M}} = [M[] for _ in ns]
-        Aj_iis::Vector{Vector{Vector{T}}} = [Vector{T}[] for _ in ns]
-        C_i_tildes::Vector{Vector{Vector{T}}} = [Vector{T}[] for _ in ns]
         minus_Bis::Vector{Vector{M}} = [M[] for _ in ns]
 
         for (b, n) in pairs(ns), i in 1:n
@@ -192,20 +183,6 @@ struct Data{
                 end
             end
 
-            # create Bi_tilde for this column
-            push!(Bi_tildes[b], As_vec[b][my_indicess[b][i], (1 + (i - 1) * n):(i * n)])
-            Bi_tildes[b][i][:, i] .= zero(T)
-            issparse(Bi_tildes[b][i]) && dropzeros!(Bi_tildes[b][i])
-            @assert size(Bi_tildes[b][i]) == (length(my_indicess[b][i]), n)
-
-            # create Aj_ii for this column
-            push!(Aj_iis[b], As_vec[b][:, vecInd(n, i, i)])
-
-            # create C_i_tilde for this column
-            push!(C_i_tildes[b], Cs[b][1:n, i])
-            C_i_tildes[b][i][i] = zero(T)
-            issparse(C_i_tildes[b][i]) && dropzeros!(C_i_tildes[b][i])
-
             # create -Bi for this column
             push!(
                 minus_Bis[b],
@@ -214,23 +191,16 @@ struct Data{
         end
 
         return new{T,M,M2}(
-            Bi_tildes, # Bi_tildes
-            Aj_iis, # Aj_iis
-            zeros(T, m), # AX_new
             [zeros(T, min(n, k)) for n in ns], # vi_diffs
             [zeros(T, n) for n in ns], # V_T_vi_diffs
-            C_i_tildes, # C_i_tildes
-            zeros(T, m), # b_minus_AX
             minus_Bis, # minus_Bis
-            zeros(T, m), # y_plus_mu_b_minus_AX
             [zeros(T, n) for n in ns], # tmp_ns
             [zeros(T, min(n, k)) for n in ns], # vi_olds
             [zeros(T, min(n, k)) for n in ns], # tmp_vis
             my_indicess, # my_indicess
-            [
-                Vector{T}[zeros(T, length(inds)) for inds in my_indicess[b]] for
-                b in eachindex(my_indicess)
-            ], # tmp_my_indicess
+            [[zeros(T, length(inds)) for inds in inds_b] for inds_b in my_indicess], # tmp_my_indicess
+            [[zeros(T, length(inds)) for inds in inds_b] for inds_b in my_indicess], # b_minus_AXs
+            [[zeros(T, length(inds)) for inds in inds_b] for inds_b in my_indicess], # ys
             ineq_starts, # ineq_starts
         )
     end
@@ -261,6 +231,17 @@ end
     return i, j
 end
 
+# compute d = V^T * (vi - vi_old) and set d_i = (|vi|^2 - |vi_old|^2) / 2
+# If vi_old is replaced by vi, then <A, X> changes by 2 * <A[:, i], d> for all symmetric matrices A.
+function update_V_T_vi_diff!(
+    vi::Vector{T}, vi_old::Vector{T}, b::Int64, i::Int64, point::Point{T}, data::Data{T}
+) where {T<:AbstractFloat}
+    data.vi_diffs[b] .= vi .- vi_old # O(k)
+    mul!(data.V_T_vi_diffs[b], transpose(point.Vs[b]), data.vi_diffs[b]) # O(k*n)
+    data.V_T_vi_diffs[b][i] = (dot(vi, vi) - dot(vi_old, vi_old)) / 2 # O(k)
+    return nothing
+end
+
 # function and gradient evaluation
 # The function returns the function value and stores the gradient in "grad"
 function f_and_g!(
@@ -278,43 +259,36 @@ function f_and_g!(
     M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
 }
     # When annotating the complexity, "m" always refers to length(data.my_indicess[b][i])
-    my_indices::Vector{Int64} = data.my_indicess[b][i] # O(1)
-    @views data.AX_new[my_indices] .= point.AX[my_indices] # O(m)
-    norm_diff::T = dot(vi, vi) - dot(vi_old, vi_old) # O(k)
-    @views data.AX_new[my_indices] .+= norm_diff .* data.Aj_iis[b][i][my_indices] # O(m)
-    data.vi_diffs[b] .= vi .- vi_old # O(k)
-    mul!(data.V_T_vi_diffs[b], transpose(point.Vs[b]), data.vi_diffs[b]) # O(k*n)
+    update_V_T_vi_diff!(vi, vi_old, b, i, point, data) # O(k*n)
+
+    # new value of <C, X>
+    @views value::T = point.CX + 2 * dot(sdp.Cs[b][:, i], data.V_T_vi_diffs[b]) # O(n)
+
+    # new value of b - A(X)
     tmp_m::Vector{T} = data.tmp_my_indicess[b][i] # O(1)
-    @views tmp_m .= data.AX_new[my_indices] # O(m)
-    mul!(tmp_m, data.Bi_tildes[b][i], data.V_T_vi_diffs[b], T(2.0), one(T)) # O(m*n)
-    data.AX_new[my_indices] .= tmp_m # O(m)
-    @views data.b_minus_AX[my_indices] .= sdp.b[my_indices] .- data.AX_new[my_indices] # O(m)
-    @views data.y_plus_mu_b_minus_AX[my_indices] .= point.y[my_indices] # O(m)
-    @views data.y_plus_mu_b_minus_AX[my_indices] .+= point.mu .* data.b_minus_AX[my_indices] # O(m)
-    inactive_y_squared::T = zero(T) # sum of y_j^2 over all inactive inequalities j
-    for ineq in data.ineq_starts[b][i]:length(my_indices) # O(m)
-        if data.y_plus_mu_b_minus_AX[my_indices[ineq]] < zero(T) # O(1)
-            inactive_y_squared += point.y[my_indices[ineq]]^2 # O(1)
-            data.y_plus_mu_b_minus_AX[my_indices[ineq]] = zero(T) # O(1)
-            data.b_minus_AX[my_indices[ineq]] = zero(T) # O(1)
-        end
+    tmp_m .= data.b_minus_AXs[b][i] # O(m)
+    mul!(tmp_m, transpose(data.minus_Bis[b][i]), data.V_T_vi_diffs[b], T(2), one(T)) # O(m*n)
+
+    # add the penalty terms and replace b - A(X) by y + mu * (b - A(X)), or by zero for inactive inequalities
+    y::Vector{T} = data.ys[b][i] # O(1)
+    mu::T = point.mu # O(1)
+    ineq_start::Int64 = data.ineq_starts[b][i] # O(1)
+    @inbounds @simd for j in eachindex(tmp_m, y) # O(m)
+        b_minus_AX = tmp_m[j]
+        y_new = y[j] + mu * b_minus_AX
+        inactive = j >= ineq_start && y_new < zero(T)
+        value += ifelse(
+            inactive, -y[j]^2 / (2 * mu), b_minus_AX * (y[j] + mu / 2 * b_minus_AX)
+        )
+        tmp_m[j] = ifelse(inactive, zero(T), y_new)
     end
-    @views tmp_m .= data.y_plus_mu_b_minus_AX[my_indices] # O(m)
-    @inbounds mul!(data.tmp_ns[b], data.minus_Bis[b][i], tmp_m) # O(m*n)
-    @views data.tmp_ns[b] .+= sdp.Cs[b][:, i] # O(n)
+
+    mul!(data.tmp_ns[b], data.minus_Bis[b][i], tmp_m) # O(m*n)
+    @views axpy!(one(T), sdp.Cs[b][:, i], data.tmp_ns[b]) # O(n)
     point.Vs[b][:, i] .= vi # O(k)
     mul!(grad, point.Vs[b], data.tmp_ns[b]) # O(k*n)
     grad .*= T(2) # O(k)
-    CX_new::T =
-        point.CX +
-        T(2) * dot(data.C_i_tildes[b][i], data.V_T_vi_diffs[b]) +
-        sdp.Cs[b][i, i] * norm_diff # O(n)
-    @views return CX_new +
-                  T(0.5) *
-                  point.mu *
-                  dot(data.b_minus_AX[my_indices], data.b_minus_AX[my_indices]) +
-                  dot(point.y[my_indices], data.b_minus_AX[my_indices]) -
-                  inactive_y_squared / (T(2) * point.mu) # O(m)
+    return value
 end
 
 function update_column!(
@@ -346,6 +320,11 @@ function update_column!(
     f(vi::Vector{T}) = fg!(similar(vi), vi) # only the function value; rarely needed
 
     objective = OnceDifferentiable(f, fg!, fg!, data.vi_olds[b], zero(T))
+
+    # Save b - A(X) and y for all constraints in which this column is involved.
+    my_indices::Vector{Int64} = data.my_indicess[b][i]
+    @views data.b_minus_AXs[b][i] .= sdp.b[my_indices] .- point.AX[my_indices] # O(m)
+    @views data.ys[b][i] .= point.y[my_indices] # O(m)
 
     # Do first (function and) gradient evaluation to specify stopping criterion.
     _, grad::Vector{T} = NLSolversBase.value_gradient!(objective, data.vi_olds[b])
@@ -384,24 +363,12 @@ function update_column!(
         point.Xs[b][i, j] = point.Xs[b][j, i]
     end
 
-    my_indices::Vector{Int64} = data.my_indicess[b][i]
-
     # update point.AX and point.CX
-    norm_diff::T =
-        dot(data.tmp_vis[b], data.tmp_vis[b]) - dot(data.vi_olds[b], data.vi_olds[b]) # O(k)
-    @views point.AX[my_indices] .+= norm_diff .* data.Aj_iis[b][i][my_indices] # O(m)
-    data.vi_diffs[b] .= data.tmp_vis[b] .- data.vi_olds[b] # O(k)
-    mul!(data.V_T_vi_diffs[b], transpose(point.Vs[b]), data.vi_diffs[b]) # O(k*n)
-
-    tmp::Vector{T} = data.tmp_my_indicess[b][i]
-    @views tmp .= point.AX[my_indices]
-
-    mul!(tmp, data.Bi_tildes[b][i], data.V_T_vi_diffs[b], T(2.0), one(T)) # O(m*n)
-    point.AX[my_indices] .= tmp
-
-    point.CX +=
-        T(2) * dot(data.C_i_tildes[b][i], data.V_T_vi_diffs[b]) +
-        norm_diff * sdp.Cs[b][i, i] # O(n)
+    update_V_T_vi_diff!(data.tmp_vis[b], data.vi_olds[b], b, i, point, data) # O(k*n)
+    tmp_m::Vector{T} = data.tmp_my_indicess[b][i]
+    mul!(tmp_m, transpose(data.minus_Bis[b][i]), data.V_T_vi_diffs[b]) # O(m*n)
+    @views point.AX[my_indices] .-= 2 .* tmp_m # O(m)
+    @views point.CX += 2 * dot(sdp.Cs[b][:, i], data.V_T_vi_diffs[b]) # O(n)
 
     return evals
 end
