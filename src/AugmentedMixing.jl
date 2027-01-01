@@ -485,12 +485,8 @@ function augmented_mixing(
     time_data = time() - tstart_data
     @printf "\nCreating \"data\" took %.2f seconds\n\n" time_data
 
-    Aty_vecs::Vector{Vector{T}} = [zeros(T, n * n) for n in ns]
-    Z_not_psds::Vector{Matrix{T}} = [zeros(T, n, n) for n in ns]
+    Ss::Vector{Matrix{T}} = [zeros(T, n, n) for n in ns] # C - A^T(y)
     Zs::Vector{Matrix{T}} = [zeros(T, n, n) for n in ns]
-    Z_diffs::Vector{Matrix{T}} = [zeros(T, n, n) for n in ns]
-    tmp_n_ns::Vector{Matrix{T}} = [zeros(T, n, n) for n in ns]
-    tmp_m::Vector{T} = zeros(T, m)
     p_rat::Vector{T} = zeros(T, m)
     d_rat::Vector{T} = zeros(T, m)
     AX_old::Vector{T} = zeros(T, m)
@@ -508,19 +504,7 @@ function augmented_mixing(
     last_max_evals::Vector{Int64} = zeros(Int64, length(last_iter_evals))
 
     print_header()
-    primal_obj, dual_obj, gap, pinf, dinf, compl, compl_not_psd_abs = compute_errors(
-        sdp,
-        point,
-        Aty_vecs,
-        Z_not_psds,
-        Zs,
-        Z_diffs,
-        tmp_n_ns,
-        tmp_m,
-        0, # iter
-        iters_Z,
-        tol,
-    )
+    primal_obj, dual_obj, gap, pinf, compl_not_psd_abs = compute_errors(sdp, point)
     primal_obj *= scale_b * scale_C / scale_A
     dual_obj *= scale_b * scale_C / scale_A
     print_update(
@@ -530,8 +514,8 @@ function augmented_mixing(
         dual_obj,
         gap,
         pinf,
-        dinf,
-        compl,
+        typemax(T), # dinf
+        typemax(T), # compl
         compl_not_psd_abs,
         point,
         false,
@@ -591,19 +575,14 @@ function augmented_mixing(
             mul!(point.AX, As_vec[b], reshape(view(point.Xs[b], :, :), :), one(T), one(T))
         end
 
-        primal_obj, dual_obj, gap, pinf, dinf, compl, compl_not_psd_abs = compute_errors(
-            sdp,
-            point,
-            Aty_vecs,
-            Z_not_psds,
-            Zs,
-            Z_diffs,
-            tmp_n_ns,
-            tmp_m,
-            iter,
-            iters_Z,
-            tol,
-        )
+        primal_obj, dual_obj, gap, pinf, compl_not_psd_abs = compute_errors(sdp, point)
+        dinf::T = typemax(T)
+        compl::T = typemax(T)
+        # we do not compute Z after every iteration as this is quite expensive
+        if iter % iters_Z == 0 && max(gap, pinf, compl_not_psd_abs) < tol
+            compute_S!.(Ss, Cs, As_vec, Ref(point.y))
+            dinf, compl = compute_Z!(Zs, Ss, sdp, point)
+        end
 
         success::Bool = pinf < tol && gap < tol && dinf < tol && compl < tol
         time_limit_reached::Bool = time() - tstart >= time_limit
@@ -661,26 +640,14 @@ function augmented_mixing(
         if done
             if status_code == :time || status_code == :iter
                 # compute Z to get the best possible return triple (X, y, Z)
-                compute_errors(
-                    sdp,
-                    point,
-                    Aty_vecs,
-                    Z_not_psds,
-                    Zs,
-                    Z_diffs,
-                    tmp_n_ns,
-                    tmp_m,
-                    0,
-                    1,
-                    tol,
-                )
+                compute_S!.(Ss, Cs, As_vec, Ref(point.y))
+                compute_Z!(Zs, Ss, sdp, point)
             end
             break
         end
 
         # update dual variables
-        tmp_m .= b .- point.AX
-        point.y .+= p .* point.mu .* tmp_m
+        point.y .+= p .* point.mu .* (b .- point.AX)
         for ineq in (sdp.index_ineq_start):m
             point.y[ineq] = max(zero(T), point.y[ineq])
         end
@@ -703,135 +670,57 @@ function augmented_mixing(
     print_dashed_line()
 
     # return approximate optimal solution X, y, Z
-    for X in point.Xs
-        X .*= scale_b / scale_A
-    end
-    tmp_m .= point.y
-    tmp_m .*= scale_C / scale_A
-    tmp_m ./= scale_constraints
-    for Z in Zs
-        Z .*= scale_C
-    end
+    Xs::Vector{Matrix{T}} = point.Xs .* (scale_b / scale_A)
+    y::Vector{T} = point.y .* (scale_C / scale_A) ./ scale_constraints
+    Zs .*= scale_C
 
-    warm_start::WarmStart{T} = WarmStart(point.mu, point.Vs, point.y)
-
-    return point.Xs, tmp_m, Zs, status_code, warm_start
+    new_warm_start::WarmStart{T} = WarmStart(point.mu, point.Vs, point.y)
+    return Xs, y, Zs, status_code, new_warm_start
 end
 
-function compute_errors(
-    sdp::SdpData{T,M,M2},
-    point::Point{T},
-    Atys::Vector{Vector{T}},
-    Z_not_psds::Vector{Matrix{T}},
-    Zs::Vector{Matrix{T}},
-    Z_diffs::Vector{Matrix{T}},
-    tmp_n_ns::Vector{Matrix{T}},
-    tmp_m::Vector{T},
-    iter::Int64,
-    iters_Z::Int64,
-    tol::T,
-) where {
-    T<:AbstractFloat,
-    M<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-    M2<:Union{Matrix{T},SparseMatrixCSC{T,Int64}},
-}
-    @assert iter >= 0
-    @assert iters_Z >= 1
-    @assert tol > zero(T)
-    @assert all(all.(isfinite, point.Xs))
-    @assert all(issymmetric, point.Xs)
-
-    (;
-        As_vec::Vector{M},
-        Cs::Vector{M2},
-        b::Vector{T},
-        m::Int64,
-        ns::Vector{Int64},
-        index_ineq_start::Int64,
-    ) = sdp
-
-    primal_obj::T = dot(Cs, point.Xs)
-    dual_obj::T = dot(b, point.y)
-    gap::T = abs(primal_obj - dual_obj) / (one(T) + abs(primal_obj) + abs(dual_obj))
-
-    tmp_m .= b .- point.AX
-    for ineq in index_ineq_start:m
-        tmp_m[ineq] = max(zero(T), tmp_m[ineq])
+# compute the objective values and all errors for which we do not need Z
+function compute_errors(sdp::SdpData{T}, point::Point{T}) where {T<:AbstractFloat}
+    primal_obj::T = point.CX
+    dual_obj::T = dot(sdp.b, point.y)
+    violations::Vector{T} = sdp.b .- point.AX
+    for ineq in (sdp.index_ineq_start):(sdp.m)
+        violations[ineq] = max(zero(T), violations[ineq])
     end
-    pinf::T = norm(tmp_m, Inf) / (one(T) + norm(b, Inf))
+    pinf::T = norm(violations, Inf) / (one(T) + norm(sdp.b, Inf))
+    denominator::T = one(T) + abs(primal_obj) + abs(dual_obj)
+    gap::T = abs(primal_obj - dual_obj) / denominator
+    compl_not_psd_abs::T = abs(primal_obj - dot(point.AX, point.y)) / denominator # <X, C - A^T(y)>
+    return primal_obj, dual_obj, gap, pinf, compl_not_psd_abs
+end
 
-    for b in eachindex(Atys, As_vec)
-        mul!(Atys[b], transpose(As_vec[b]), point.y)
-    end
-    for b in eachindex(Z_not_psds, Cs, ns)
-        Z_not_psds[b] .= Cs[b]
-        n = ns[b]
-        for i in 1:n, j in i:n
-            Z_not_psds[b][i, j] -= Atys[b][i + n * (j - 1)]
-            Z_not_psds[b][j, i] = Z_not_psds[b][i, j]
+# compute S = C - A^T(y)
+function compute_S!(S::Matrix{T}, C, A, y::Vector{T}) where {T<:AbstractFloat}
+    S .= C
+    mul!(vec(S), transpose(A), y, -one(T), one(T))
+    return nothing
+end
+
+# compute the projections Z of S = C - A^T(y) onto the cone of psd matrices; Ss is
+# overwritten
+function compute_Z!(
+    Zs::Vector{Matrix{T}}, Ss::Vector{Matrix{T}}, sdp::SdpData{T}, point::Point{T}
+) where {T<:AbstractFloat}
+    max_diff::T = zero(T)
+    for (Z, S) in zip(Zs, Ss)
+        F = eigen!(Symmetric(S))
+
+        # to avoid cancellation, we compute Z - S directly instead of subtracting S from Z
+        for (matrix, values) in ((Z, F.values), (S, .-F.values))
+            W::Matrix{T} = F.vectors .* transpose(sqrt.(max.(values, zero(T))))
+            matrix .= Symmetric(W * transpose(W))
         end
-        @assert issymmetric(Z_not_psds[b])
+        max_diff = max(max_diff, norm(S, Inf))
     end
 
-    dot_X_Z_not_psd::T = dot(point.Xs, Z_not_psds)
-    compl_not_psd_abs::T =
-        (abs(dot_X_Z_not_psd)) / (one(T) + abs(primal_obj) + abs(dual_obj))
-
-    dinf::T = typemax(T)
-    compl::T = typemax(T)
-
-    compute_Z::Bool =
-        (iter % iters_Z == 0 && pinf < tol && gap < tol && compl_not_psd_abs < tol) ||
-        (iters_Z == 1)
-
-    # we do not compute Z after every iteration as this is quite expensive
-    if compute_Z
-        for b in eachindex(ns)
-            n = ns[b]
-
-            if T == Float64
-                eigenvalues::Vector{T}, eigenvectors::Matrix{T} = LinearAlgebra.LAPACK.syevr!(
-                    'V', 'A', 'U', Z_not_psds[b], 0.0, 0.0, 0, 0, 0.0
-                )
-            else
-                F = eigen(Symmetric(Z_not_psds[b]))
-                eigenvalues = F.values
-                eigenvectors = F.vectors
-            end
-
-            # Z .= eigenvectors * Diagonal(max.(eigenvalues, zero(T))) * eigenvectors'
-            for i in 1:n, j in 1:n
-                tmp_n_ns[b][i, j] = sqrt(max(zero(T), eigenvalues[j])) * eigenvectors[i, j]
-            end
-            mul!(Zs[b], tmp_n_ns[b], transpose(tmp_n_ns[b]))
-            for i in 1:n, j in (i + 1):n # Zs[b] may be slightly unsymmetric in extended precision
-                Zs[b][j, i] = Zs[b][i, j]
-            end
-
-            # to avoid cancellation when computing Z - Z_not_psd, directly compute Zdiff
-            # Zdiff .= eigenvectors * Diagonal(min.(eigenvalues, zero(T))) * eigenvectors'
-
-            for i in 1:n
-                for j in 1:n
-                    tmp_n_ns[b][i, j] =
-                        -sqrt(-min(zero(T), eigenvalues[j])) * eigenvectors[i, j]
-                end
-            end
-
-            mul!(Z_diffs[b], tmp_n_ns[b], transpose(tmp_n_ns[b]))
-        end
-
-        dinf = maximum(norm.(Z_diffs, Inf)) / (one(T) + maximum(norm.(Cs, Inf)))
-        compl = abs(dot(point.Xs, Zs)) / (one(T) + abs(primal_obj) + abs(dual_obj))
-    end
-
-    @assert gap >= 0
-    @assert pinf >= 0
-    @assert dinf >= 0
-    @assert compl >= 0
-    @assert compl_not_psd_abs >= 0
-
-    return primal_obj, dual_obj, gap, pinf, dinf, compl, compl_not_psd_abs
+    primal_obj, dual_obj, _ = compute_errors(sdp, point)
+    dinf::T = max_diff / (one(T) + maximum(norm.(sdp.Cs, Inf)))
+    compl::T = abs(dot(point.Xs, Zs)) / (one(T) + abs(primal_obj) + abs(dual_obj))
+    return dinf, compl
 end
 
 end # module
