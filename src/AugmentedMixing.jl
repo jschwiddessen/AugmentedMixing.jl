@@ -52,12 +52,13 @@ struct WarmStart{T<:AbstractFloat}
         @assert mu > zero(T)
         return new{T}(mu, Vs, y)
     end
+end
 
-    function WarmStart(warm_start::WarmStart, T_new::Type{<:AbstractFloat})
-        return WarmStart(
-            map(T_new, warm_start.mu), map.(T_new, warm_start.Vs), map.(T_new, warm_start.y)
-        )
-    end
+# conversion to another floating-point type
+function WarmStart(warm_start::WarmStart, T_new::Type{<:AbstractFloat})
+    return WarmStart(
+        T_new(warm_start.mu), map.(T_new, warm_start.Vs), map(T_new, warm_start.y)
+    )
 end
 
 # stores current iterates and evaluations of linear operators

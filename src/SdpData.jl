@@ -49,109 +49,82 @@ WARNING: Use with care! This cannot increase the precision of the SDP data itsel
     sdp = SdpData(sdp::SdpData{T,M,M2}, T_new::Type{<:AbstractFloat})
 """
 struct SdpData{T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
-    As_vec::Vector{M}
+    As_vec::Vector{M} # row j of As_vec[i] is the vectorized constraint matrix j of block i
     b::Vector{T}
     Cs::Vector{M2}
-    m::Int
-    ns::Vector{Int}
+    m::Int # number of constraints
+    ns::Vector{Int} # sizes of the blocks
     index_ineq_start::Int
-
-    function SdpData(
-        As::Vector{Vector{M}}, b::Vector{T}, Cs::Vector{M2}, index_ineq_start::Int
-    ) where {T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
-        @assert length(As) >= 1 && length(As) == length(Cs)
-        @assert all(length(A) >= 1 for A in As)
-        @assert all(all(size(Ai) .>= (1, 1)) for A in As for Ai in A)
-        for A in As
-            @assert (all(issparse(Ai) for Ai in A) || all(!issparse(Ai) for Ai in A))
-        end
-
-        m::Int = size(As[1], 1)
-        ns::Vector{Int} = [size(C, 1) for C in Cs]
-
-        @assert all(ns .>= 1)
-        @assert 1 <= index_ineq_start && index_ineq_start <= m + 1
-        @assert m == length(b)
-        @assert all(m == length(A) for A in As)
-
-        @assert all((ns[i], ns[i]) == size(Cs[i]) for i in eachindex(ns, Cs))
-        @assert all((ns[i], ns[i]) == size(Ai) for i in eachindex(As) for Ai in As[i])
-
-        @assert all(issymmetric(C) for C in Cs)
-        @assert all(issymmetric(Ai) for A in As for Ai in A)
-
-        # construct As_vec
-        As_vec::Vector{M} = []
-        sizehint!(As_vec, length(ns))
-        for i in eachindex(ns, As)
-            A::Vector{M} = As[i]
-            if issparse(A[1]) # sparse matrices
-                I::Vector{Int} = []
-                J::Vector{Int} = []
-                V::Vector{T} = []
-                for j in 1:m
-                    Aj_I::Vector{Int}, Aj_J::Vector{Int}, Aj_V::Vector{T} = findnz(A[j])
-                    for k in eachindex(Aj_I, Aj_J, Aj_V)
-                        push!(I, j)
-                        push!(J, vecInd(ns[i], Aj_I[k], Aj_J[k]))
-                        push!(V, Aj_V[k])
-                    end
-                end
-                push!(As_vec, SparseArrays.sparse!(I, J, V, m, ns[i] * ns[i]))
-            else # dense matrices
-                my_A::M = zeros(T, m, ns[i] * ns[i])
-                for j in 1:m
-                    my_A[j, :] .= reshape(view(A[j], :, :), :)
-                end
-                push!(As_vec, my_A)
-            end
-        end
-        return new{T,M,M2}(As_vec, b, Cs, m, ns, index_ineq_start)
-    end
-
-    function SdpData(
-        A::Vector{M}, b::Vector{T}, C::M2, index_ineq_start::Int
-    ) where {T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
-        return SdpData([A], b, [C], index_ineq_start)
-    end
 
     function SdpData(
         As_vec::Vector{M}, b::Vector{T}, Cs::Vector{M2}, index_ineq_start::Int
     ) where {T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
-        m::Int = size(As_vec[1], 1)
+        m::Int = length(b)
         ns::Vector{Int} = [size(C, 1) for C in Cs]
 
+        @assert length(As_vec) == length(Cs) >= 1
         @assert all(ns .>= 1)
-        @assert all(m == size(A, 1) for A in As_vec)
-        @assert 1 <= index_ineq_start && index_ineq_start <= m + 1
-        @assert all((m, ns[i] * ns[i]) == size(As_vec[i]) for i in eachindex(ns, As_vec))
-        @assert m == length(b)
-        @assert all((ns[i], ns[i]) == size(Cs[i]) for i in eachindex(ns, Cs))
-        @assert all(issymmetric(C) for C in Cs)
+        @assert 1 <= index_ineq_start <= m + 1
+        for (A, C, n) in zip(As_vec, Cs, ns)
+            @assert size(A) == (m, n * n)
+            @assert size(C) == (n, n)
+            @assert issymmetric(C)
 
-        # check that all constraint matrices are symmetric
-        for (A, n) in zip(As_vec, ns)
+            # check that all constraint matrices are symmetric
             transposed_indices::Vector{Int} = vec(transpose(reshape(1:(n * n), n, n)))
             @assert A == A[:, transposed_indices]
         end
 
         return new{T,M,M2}(As_vec, b, Cs, m, ns, index_ineq_start)
     end
+end
 
-    function SdpData(
-        A::M, b::Vector{T}, C::M2, index_ineq_start::Int
-    ) where {T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
-        return SdpData([A], b, [C], index_ineq_start)
+# one vector of constraint matrices for each block
+function SdpData(
+    As::Vector{Vector{M}}, b::Vector{T}, Cs::Vector{M2}, index_ineq_start::Int
+) where {T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
+    @assert length(As) == length(Cs)
+    for (A, C) in zip(As, Cs)
+        @assert length(A) == length(b) >= 1
+        @assert all(size(Ai) == size(C) for Ai in A)
+        @assert allequal(issparse, A)
+    end
+    return SdpData(M[vectorize(A) for A in As], b, Cs, index_ineq_start)
+end
+
+# SDPs with a single block
+function SdpData(
+    A::Union{M,Vector{M}}, b::Vector{T}, C::M2, index_ineq_start::Int
+) where {T<:AbstractFloat,M<:DenseOrSparse{T},M2<:DenseOrSparse{T}}
+    return SdpData([A], b, [C], index_ineq_start)
+end
+
+# conversion to another floating-point type
+function SdpData(sdp::SdpData, T_new::Type{<:AbstractFloat})
+    return SdpData(
+        map.(T_new, sdp.As_vec),
+        map(T_new, sdp.b),
+        map.(T_new, sdp.Cs),
+        sdp.index_ineq_start,
+    )
+end
+
+# build the matrix whose rows are the vectorized matrices A[1], A[2], ...
+function vectorize(A::Vector{<:DenseOrSparse{T}}) where {T}
+    if !issparse(A[1])
+        return stack(vec, A; dims=1)
     end
 
-    function SdpData(sdp::SdpData, T_new::Type{<:AbstractFloat})
-        return SdpData(
-            map.(T_new, sdp.As_vec),
-            map(T_new, sdp.b),
-            map.(T_new, sdp.Cs),
-            sdp.index_ineq_start,
-        )
+    I::Vector{Int} = []
+    J::Vector{Int} = []
+    V::Vector{T} = []
+    for (i, Ai) in pairs(A)
+        rows::Vector{Int}, cols::Vector{Int}, values::Vector{T} = findnz(Ai)
+        append!(I, fill(i, length(values)))
+        append!(J, vecInd.(size(Ai, 1), rows, cols))
+        append!(V, values)
     end
+    return sparse(I, J, V, length(A), length(A[1]))
 end
 
 function scale_sdp(sdp::SdpData{T,M,M2}, use_scaling::Bool) where {T,M,M2}
